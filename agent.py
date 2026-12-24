@@ -47,6 +47,17 @@ async def llm_plan(text,parsed,context):
             r=await h.post(os.getenv('LLM_BASE_URL','https://api.openai.com/v1').rstrip('/')+'/chat/completions',headers={'Authorization':'Bearer '+key},json={'model':os.getenv('LLM_MODEL','gpt-4o-mini'),'messages':[{'role':'system','content':'Extract only explicit food search constraints from the user. Do not infer missing preferences. Call plan_search. Never confirm an order.'},{'role':'user','content':text}],'tools':[{'type':'function','function':{'name':'plan_search','description':'Extract search constraints','parameters':schema}}],'tool_choice':{'type':'function','function':{'name':'plan_search'}}})
             r.raise_for_status(); j=r.json(); raw=json.loads(j['choices'][0]['message']['tool_calls'][0]['function']['arguments'])
             out={k:v for k,v in raw.items() if k in schema['properties'] and v is not None}
+            # A meal description is not a catalogue item. The model sometimes
+            # emits query='light lunch' or 'dinner without dairy', which would
+            # turn a broad constrained search into an impossible name lookup.
+            # Preserve explicit user dish queries from the deterministic parser.
+            model_query=out.get('query')
+            if isinstance(model_query,str) and 'query' not in parsed:
+                q=words(model_query)
+                generic_meal=bool(re.search(r'\b(?:lunch|dinner|breakfast|meal|snack|food)\b',q))
+                catalogue_match=any(name in q or (len(q)>=3 and q in name) for name in NAMES)
+                if generic_meal and not catalogue_match:
+                    out.pop('query',None)
             out.update({k:v for k,v in parsed.items() if v!=[]})
             out['allergens']=list(set(parsed.get('allergens',[])+raw.get('allergens',[])))
             usage=j.get('usage',{});cost=(usage.get('prompt_tokens',0)*float(os.getenv('LLM_INPUT_USD_PER_M','0'))+usage.get('completion_tokens',0)*float(os.getenv('LLM_OUTPUT_USD_PER_M','0')))/1e6
