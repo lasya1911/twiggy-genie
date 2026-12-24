@@ -126,8 +126,10 @@ async def run(uid,token,text,emit):
                                 return await reply(f'That quantity would exceed your earlier ₹{old_budget} budget. What new budget should I use?','clarify')
                             await call('add_to_cart',dish_id=line['dish']['id'],quantity=f['quantity'],action='set')
                             return await preview()
-                    f=parse(t)
                     selected=re.search(r'\bdish (d\d{4})\b',t)
+                    # Card labels are display metadata, not extra cuisine/dish filters.
+                    # E.g. "Biryani Express" may actually serve Desserts.
+                    f=parse(t.split(' (',1)[0] if selected else t)
                     discovery=not re.search(r'\b(order|add|swap|get me|buy)\b',t) and bool(re.search(r'\b(closest|nearest|top[- ]rated|highest[- ]rated|best sellers?|bestsellers?|popular dishes|recommend)\b',t))
                     f,cost,used=(f,0,False) if selected or discovery else await llm_plan(text,f,state)
                     await emit({'type':'usage','cost_usd':cost,'llm':used})
@@ -165,7 +167,7 @@ async def run(uid,token,text,emit):
                     if f.get('dessert'):args['cuisine']='desserts'
                     if f.get('restaurant'):args['query']=f['restaurant']
                     if selected:args['query']=selected[1].upper()
-                    if re.search(r'\b(closest|nearest)\b',t):args['sort_by']='distance'
+                    if not selected and re.search(r'\b(closest|nearest)\b',t):args['sort_by']='distance'
                     elif re.search(r'\b(best sellers?|bestsellers?)\b',t):args['sort_by']='bestsellers'
                     elif re.search(r'\b(top[- ]rated|highest[- ]rated)\b',t):args['sort_by']='rating'
                     res=await call('search_restaurants',**args)
