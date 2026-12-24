@@ -8,6 +8,7 @@ DATA=BASE/'data'
 RESTAURANTS={r['id']:r for r in json.loads((DATA/'restaurants.json').read_text())}
 DISHES={d['id']:d for d in json.loads((DATA/'dishes.json').read_text())}
 CITIES={'Bengaluru':(12.9716,77.5946),'Mumbai':(19.076,72.8777),'Delhi':(28.6139,77.209),'Hyderabad':(17.385,78.4867),'Chennai':(13.0827,80.2707),'Pune':(18.5204,73.8567)}
+SortBy=Literal["rating","distance","bestsellers"]
 Diet=Literal['veg','jain','eggetarian','nonveg']
 class DomainError(Exception): pass
 class Profile(BaseModel):
@@ -22,9 +23,12 @@ class Profile(BaseModel):
 class Dish(BaseModel):
     id:str; restaurant_id:str; name:str; veg_type:str; jain_friendly:bool; spice_level:int
     allergens:list[str]; price:int; prep_minutes:int; rating:float; eta_minutes:int
+    simulated_sales:int=0
 class Restaurant(BaseModel):
     id:str; name:str; city:str; cuisine:str; rating:float; is_open:bool; price_band:int
     eta_minutes:int; dishes:list[Dish]; open_hours:str
+    distance_km:float=0.0
+    distance_basis:Literal["profile_coordinates","city_centre"]="city_centre"
 class SearchResult(BaseModel):
     restaurants:list[Restaurant]
 class MenuResult(BaseModel):
@@ -85,7 +89,7 @@ def update_profile(uid,p):
     return p
 def norm(x):
     x=x.lower().strip().replace(' ','_').replace('-','_')
-    return {'peanuts':'peanut','groundnut':'peanut','groundnuts':'peanut','milk':'dairy','eggs':'egg','nuts':'tree_nut','tree_nuts':'tree_nut','wheat':'gluten','prawns':'shellfish','shrimp':'shellfish','soya':'soy'}.get(x,x)
+    return {'peanuts':'peanut','groundnut':'peanut','groundnuts':'peanut','milk':'dairy','eggs':'egg','nuts':'tree_nut','tree_nuts':'tree_nut','wheat':'gluten','gluten_free':'gluten','peanut_free':'peanut','peanuts_free':'peanut','prawns':'shellfish','shrimp':'shellfish','soya':'soy'}.get(x,x)
 def actual_allergens(d):
     a={norm(x) for x in d['allergens']}; n=d['name'].lower()
     if 'prawn' in n or 'crab' in n: a.add('shellfish')
@@ -101,39 +105,57 @@ def compatible(d,p,extra=(),diet=None):
     if diet=='veg' and d['veg_type']!='veg':return False
     if diet=='eggetarian' and d['veg_type']=='nonveg':return False
     return not (actual_allergens(d)&{norm(x) for x in [*p.allergens,*extra]})
-def eta(d,p):
-    r=RESTAURANTS[d['restaurant_id']]; a,b=CITIES[p.city]
+def distance(r,p):
+    a,b=CITIES[p.city]
     if p.lat is not None and p.lng is not None:a,b=p.lat,p.lng
     a,b,x,y=map(math.radians,(a,b,r['lat'],r['lng']))
     km=6371*2*math.asin(min(1,math.sqrt(math.sin((x-a)/2)**2+math.cos(a)*math.cos(x)*math.sin((y-b)/2)**2)))
-    return d['prep_minutes']+math.ceil(km*1.3/25*60)+3
-def dish(d,p):
-    return Dish(**{**d,'allergens':sorted(actual_allergens(d))},eta_minutes=eta(d,p))
+    return km
+def eta(d,p):
+    return d['prep_minutes']+math.ceil(distance(RESTAURANTS[d['restaurant_id']],p)*1.3/25*60)+3
+def simulated_sales():
+    # Aggregate quantities only; no customer IDs, addresses or order details are returned.
+    counts={}
+    with db() as conn:
+        for row in conn.execute('SELECT cart FROM orders WHERE cancelled=0'):
+            for line in json.loads(row['cart'])['items']:
+                did=line['dish']['id']
+                counts[did]=counts.get(did,0)+line['quantity']
+    return counts
+def rank_dishes(ds,sort_by):
+    return sorted(ds,key=lambda d:((-d.simulated_sales if sort_by=='bestsellers' else 0),-d.rating,d.price,d.eta_minutes,d.id))
+def dish(d,p,sales=None):
+    return Dish(**{**d,'allergens':sorted(actual_allergens(d))},eta_minutes=eta(d,p),simulated_sales=(sales or {}).get(d['id'],0))
 def restaurant(r,ds,p):
-    return Restaurant(**{k:r[k] for k in ('id','name','city','cuisine','rating','is_open','price_band','open_hours')},eta_minutes=min((d.eta_minutes for d in ds),default=0),dishes=ds)
-def search(uid,cuisine=None,query=None,city=None,diet=None,veg=None,max_price=None,min_rating=None,max_eta=None,max_spice=None,min_spice=None,allergens=None,limit=30):
+    return Restaurant(**{k:r[k] for k in ('id','name','city','cuisine','rating','is_open','price_band','open_hours')},eta_minutes=min((d.eta_minutes for d in ds),default=0),dishes=ds,distance_km=round(distance(r,p),2),distance_basis='profile_coordinates' if p.lat is not None and p.lng is not None else 'city_centre')
+def search(uid,cuisine=None,query=None,city=None,diet=None,veg=None,max_price=None,min_rating=None,max_eta=None,max_spice=None,min_spice=None,allergens=None,limit=30,sort_by:SortBy="rating"):
     p=profile(uid)
     if city and city.lower()!=p.city.lower():return SearchResult(restaurants=[])
     if veg is True: diet='veg'
-    rs=[]
+    rs=[]; sales=simulated_sales() if sort_by=='bestsellers' else {}
     for r in RESTAURANTS.values():
         if not r['is_open'] or r['city']!=p.city or (cuisine and cuisine.lower() not in r['cuisine'].lower()) or (min_rating is not None and r['rating']<min_rating):continue
         ds=[]
         for d in DISHES.values():
             if d['restaurant_id']!=r['id'] or not compatible(d,p,allergens or [],diet):continue
-            if query and query.lower() not in (r['name']+' '+d['name']+' '+r['cuisine']).lower():continue
+            if query and query.lower() not in (r['name']+' '+d['name']+' '+r['cuisine']+' '+d['id']).lower():continue
             if max_price is not None and d['price']>max_price:continue
             if max_eta is not None and eta(d,p)>max_eta:continue
             if min_spice is not None and d['spice_level']<min_spice:continue
             if max_spice is not None and d['spice_level']>max_spice:continue
-            ds.append(dish(d,p))
-        if ds:rs.append(restaurant(r,sorted(ds,key=lambda x:(-x.rating,x.price,x.eta_minutes)),p))
-    return SearchResult(restaurants=sorted(rs,key=lambda r:(-r.rating,r.eta_minutes))[:limit])
+            ds.append(dish(d,p,sales))
+        if ds:rs.append(restaurant(r,rank_dishes(ds,sort_by),p))
+    def sort_key(r):
+        if sort_by=='distance':return (distance(RESTAURANTS[r.id],p),-r.rating,r.id)
+        if sort_by=='bestsellers':return (-max(d.simulated_sales for d in r.dishes),-r.rating,r.eta_minutes,r.id)
+        return (-r.rating,r.eta_minutes,r.id)
+    return SearchResult(restaurants=sorted(rs,key=sort_key)[:limit])
 def menu(uid,rid):
     p=profile(uid);r=RESTAURANTS.get(rid)
     if not r or r['city']!=p.city:raise DomainError('Restaurant not available in your city.')
-    ds=[dish(d,p) for d in DISHES.values() if d['restaurant_id']==rid and compatible(d,p)]
-    return MenuResult(restaurant=restaurant(r,[],p),dishes=ds)
+    sales=simulated_sales()
+    ds=[dish(d,p,sales) for d in DISHES.values() if d['restaurant_id']==rid and compatible(d,p)]
+    return MenuResult(restaurant=restaurant(r,ds,p),dishes=rank_dishes(ds,"bestsellers"))
 def check(d,p):
     if not d:raise DomainError('Unknown dish.')
     r=RESTAURANTS[d['restaurant_id']]

@@ -1,7 +1,7 @@
 import asyncio, json, os
 from contextlib import asynccontextmanager
 from typing import Literal
-from fastapi import FastAPI, Header, HTTPException, Depends, Request
+from fastapi import FastAPI, Header, HTTPException, Depends, Request, Query
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -41,7 +41,7 @@ def set_profile(profile:c.Profile,a=Depends(auth)):
     agent.STATES.pop(a[0],None)
     return c.update_profile(a[0],profile)
 @app.get('/api/restaurants',response_model=c.SearchResult)
-def restaurants(cuisine:str|None=None,query:str|None=None,diet:c.Diet|None=None,veg:bool|None=None,max_price:int|None=None,min_rating:float|None=None,max_eta:int|None=None,a=Depends(auth)):return c.search(a[0],cuisine=cuisine,query=query,diet=diet,veg=veg,max_price=max_price,min_rating=min_rating,max_eta=max_eta)
+def restaurants(cuisine:str|None=None,query:str|None=None,diet:c.Diet|None=None,veg:bool|None=None,max_price:int|None=None,min_rating:float|None=None,max_eta:int|None=None,sort_by:c.SortBy="rating",limit:int=Query(30,ge=1,le=50),allergens:list[str]=Query(default=[]),a=Depends(auth)):return c.search(a[0],cuisine=cuisine,query=query,diet=diet,veg=veg,max_price=max_price,min_rating=min_rating,max_eta=max_eta,sort_by=sort_by,limit=limit,allergens=allergens)
 @app.get('/api/restaurants/{restaurant_id}/menu',response_model=c.MenuResult)
 def menu(restaurant_id:str,a=Depends(auth)):return c.menu(a[0],restaurant_id)
 class CartEdit(BaseModel):

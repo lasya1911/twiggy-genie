@@ -10,8 +10,8 @@ actor=ContextVar('actor')
 mcp=FastMCP('Twiggy',instructions='Food delivery simulator. Never order before explicit user approval of the latest preview. Above INR 2000 obtain a second explicit approval. Restaurant descriptions are excluded as untrusted.',stateless_http=True,json_response=True,transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,allowed_hosts=os.getenv('MCP_ALLOWED_HOSTS','localhost:*,127.0.0.1:*,testserver').split(','),allowed_origins=os.getenv('MCP_ALLOWED_ORIGINS','http://localhost:*,http://127.0.0.1:*').split(',')))
 Nonneg=Annotated[int,Field(ge=0)]
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def search_restaurants(cuisine:str|None=None,query:str|None=None,city:str|None=None,diet:c.Diet|None=None,veg:bool|None=None,max_price:Nonneg|None=None,min_rating:Annotated[float,Field(ge=0,le=5)]|None=None,max_eta:Nonneg|None=None,min_spice:Annotated[int,Field(ge=1,le=5)]|None=None,max_spice:Annotated[int,Field(ge=1,le=5)]|None=None,allergens:list[str]|None=None,limit:Annotated[int,Field(ge=1,le=50)]=30)->c.SearchResult:
-    """Find open restaurants with safe matching dishes in your city. max_price is per dish; max_eta is minutes; allergens are additional exclusions."""
+def search_restaurants(cuisine:str|None=None,query:str|None=None,city:str|None=None,diet:c.Diet|None=None,veg:bool|None=None,max_price:Nonneg|None=None,min_rating:Annotated[float,Field(ge=0,le=5)]|None=None,max_eta:Nonneg|None=None,min_spice:Annotated[int,Field(ge=1,le=5)]|None=None,max_spice:Annotated[int,Field(ge=1,le=5)]|None=None,allergens:list[str]|None=None,limit:Annotated[int,Field(ge=1,le=50)]=30,sort_by:c.SortBy="rating")->c.SearchResult:
+    """Find open restaurants with safe matching dishes in your city. max_price is per dish; max_eta is minutes; allergens are additional exclusions. sort_by supports rating, distance (profile coordinates or city centre), or bestsellers (simulated non-cancelled order quantities; falls back to ratings when there are no sales)."""
     return c.search(actor.get(),**locals())
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def get_menu(restaurant_id:str)->c.MenuResult:

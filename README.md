@@ -1,5 +1,12 @@
 # Twiggy Genie
 
+**India AI Open — AI Engineer Build**
+
+- [Live Genie](https://twiggy-genie-1jia.onrender.com)
+- [Live MCP endpoint](https://twiggy-genie-1jia.onrender.com/mcp) (Bearer token required)
+- [Public API documentation](https://twiggy-genie-1jia.onrender.com/docs)
+- [Health endpoint](https://twiggy-genie-1jia.onrender.com/health)
+
 A runnable food-ordering simulator with a commerce API, authenticated remote MCP server and a responsive streaming web assistant, seeded from the supplied 120 restaurants / 3,000 dishes / 40 intents. All IDs are preserved.
 
 ## Quick start
@@ -36,7 +43,7 @@ export LLM_OUTPUT_USD_PER_M=0.60
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-The model calls the typed `plan_search` function to produce search constraints, never order mutations. Genie controls state, tool execution and confirmation. Model output is merged with explicit parsed constraints; on model failure the deterministic planner remains available. The optional LLM path has not been verified with a live provider credential.
+The model calls the typed `plan_search` function to produce search constraints, never order mutations. Genie controls state, tool execution and confirmation. Model output is merged with explicit parsed constraints; on model failure the deterministic planner remains available. The hosted LLM path has been verified using Gemini 3.1 Flash-Lite through its OpenAI-compatible endpoint. The deterministic fallback handles model unavailability. API keys are supplied as deployment secrets and not committed.
 
 ### Architecture
 
@@ -85,7 +92,7 @@ Example Cursor configuration (`.cursor/mcp.json`):
 }
 ```
 
-Or start MCP Inspector with `npx @modelcontextprotocol/inspector`, select Streamable HTTP, enter the URL and bearer header, then connect and list tools. The repository's independent Python SDK integration test performs real initialize, list and calls via HTTP. Cursor/Inspector UI was not separately tested.
+Or start MCP Inspector with `npx @modelcontextprotocol/inspector`, select Streamable HTTP, enter the URL and bearer header, then connect and list tools. The repository's independent Python SDK integration test performs real initialize, list and calls via HTTP. Cursor/Inspector UI was not separately tested; the Python SDK test and independent public Streamable HTTP JSON-RPC initialization, tool listing and search verified the MCP server.
 
 | Tool | Inputs | Output |
 |---|---|---|
@@ -141,11 +148,32 @@ Six misses: #5 Paneer Biryani in Pune (unavailable), #6 Spice House 7 (does not 
 See [eval-results.json](eval-results.json) for per-intent results, actual initial carts, counts, timings and reasons. This is one local measured run, not a guarantee of production performance or safety.
 
 
+### Actual measured results (hosted Gemini-enabled mode, December 24, 2026)
+
+| Metric | Before interpretation fix | After interpretation fix |
+|---|---:|---:|
+| Supplied intents exercised | 40 | 40 |
+| Task successes | 30/40 (75%) | **34/40 (85%)** |
+| Measured constraint violations | 0 | 0 |
+| Mean MCP tool calls per intent | 4.33 | 4.83 |
+| Mean end-to-end latency including public network | 9.553 s | 10.630 s |
+| Intents with successful LLM planning | 27/40 | 23/40 |
+| Model cost (configured free-tier token rates) | $0.00 | $0.00 |
+
+The live Gemini model sometimes interpreted broad descriptions such as “light lunch” or “dinner without dairy” as exact catalogue names; these generated zero-result searches. The fix removes generic meal-name filters proposed by the model when they do not identify a catalogue dish, while retaining explicit parsed dish names and dietary/budget restrictions. The six post-fix misses correspond to the same unavailable catalogue matches documented above. Some test cases did not use the LLM, including clarification-only turns or model fallback. The measured zero violations applies to these tested scenarios, not all possible requests. Free-tier API quotas and network conditions can affect performance.
+
+[Live evaluation details](live-eval-results.json).
+
+**Browser verification:** a fresh vegetarian, peanut-free demo profile with a ₹300 budget was used in the hosted web app; the suggestion returned a ₹272 Mysore Masala Dosa with an estimated 23-minute ETA. The visible tool trace and cart were populated. The user approval control was required before simulated placement, after which the cart cleared and the order status appeared. Public MCP initialization, listing all eight tools and an authenticated search succeeded.
+
+**Hosted provider configuration** (in Render environment settings; never commit API keys): `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, `LLM_MODEL=gemini-3.1-flash-lite`, `LLM_API_KEY` set as a secret, model cost rates set to zero during free-tier tests. The app falls back on model failure. Cost is an estimate based on configured rates, not an invoice.
+
+
 The independent MCP security test verifies actual Streamable HTTP access, all eight typed input/output schemas, invalid auth, blocked allergens/diet, closure, missing/expired/stale/replayed confirmation IDs, cross-user ownership, large orders and cancellation. The unavailable exact catalogue matches are intentionally reported as failures, not counted as successful substitutions.
 
 ## Deployment
 
-This is a standard FastAPI service; deploy the Dockerfile to a persistent-container host with HTTPS and a writable volume for SQLite. Expose port 8000 (or map to the platform port), set `MCP_ALLOWED_HOSTS` to include the public hostname and localhost, and configure `MCP_ALLOWED_ORIGINS` as needed. Keep `INTERNAL_MCP_URL` pointing to the local app. Enable `ENABLE_EVAL_TOKEN=true` for challenge evaluation, disable it for a production deployment. No hosted public URL is provided by the source archive.
+This is a standard FastAPI service; deploy the Dockerfile to a persistent-container host with HTTPS and a writable volume for SQLite. Expose port 8000 (or map to the platform port), set `MCP_ALLOWED_HOSTS` to include the public hostname and localhost, and configure `MCP_ALLOWED_ORIGINS` as needed. Keep `INTERNAL_MCP_URL` pointing to the local app. Enable `ENABLE_EVAL_TOKEN=true` for challenge evaluation, disable it for a production deployment. The deployed demo uses Render with free-tier compute. It can cold-start; SQLite storage is not durable across container recreation on the free plan. The database is reseeded at startup; upgrading with persistent storage is an option.
 
 Create a **new public GitHub repository** after the brief unlock, then from the project directory:
 
@@ -157,4 +185,24 @@ gh auth login
 gh repo create twiggy-genie --public --source=. --remote=origin --push
 ```
 
-The repository must not contain real credentials, database files, or user data. Dataset is the supplied challenge seed. This project has not been pushed to GitHub because the execution environment has no authenticated GitHub session.
+The repository must not contain real credentials, database files, or user data. Dataset is the supplied challenge seed. This repository was created and uploaded after the brief unlocked, and deployed to Render. ChatGPT assisted with engineering, debugging, evaluation and documentation; the participant configured and deployed the repository.
+
+## Restaurant discovery (December 25 update)
+
+Open **Explore restaurants** in Genie. Three tabs provide top-rated restaurants, bestsellers and closest restaurants. Restaurant and dish ratings come directly from the supplied catalogue, not the LLM. Bestseller counts aggregate quantities from simulated non-cancelled orders; the seed contains no historical sales. Where there is no order history, the UI explicitly shows top-rated matching dishes rather than inventing popularity. No raw customer or order identity is exposed.
+
+The profile has dedicated gluten and peanut exclusion checkboxes. They persist as ordinary profile allergens and are validated by the same commerce code when adding, previewing and placing orders. Existing incompatible cart items are removed on profile updates. The UI says “no gluten listed” or “no peanut listed”, not guaranteed allergen-free; cross-contact and ingredients outside the catalogue cannot be verified.
+
+Closest means straight-line distance to the user's saved latitude/longitude; if absent, results are labeled as distances from the selected city centre. The optional browser location button requires permission and saving the profile. The app does not geocode street addresses. ETA still uses the road-adjusted distance plus prep and overhead.
+
+The existing `search_restaurants` MCP tool and `GET /api/restaurants` support an optional `sort_by` of `rating` (default), `distance`, or `bestsellers`; a restaurant includes `distance_km` and `distance_basis`, and dishes include `simulated_sales` (populated for bestseller ranking and menus). The eight required tools and existing inputs remain compatible. Genie supports read-only questions such as “Which restaurant is the closest?”, “Show top-rated restaurants” and “Show bestsellers”; discovery does not add anything to the cart. An explicit selection from an Explore card goes through Genie and MCP, then requires a fresh preview and confirmation.
+
+Run the new independent SDK regression test on a fresh local database alongside the server:
+
+```sh
+python tests/discovery.py
+```
+
+It verifies restaurant and distance ordering, dietary exclusions, REST/MCP parity, non-mutating discovery, exact dish selection and preview, simulated bestseller counts, and removal of cancelled orders from those counts. The original MCP security suite also passed.
+
+**Post-update local regression run:** all 40 supplied intents exercised on December 25, 2026. 34/40 task successes (85%), zero measured constraint violations, 4.83 mean MCP calls, 1.5174 s mean latency and $0 model cost in deterministic mode. Same six unmet exact catalogue requests as previously documented. See [discovery-eval-results.json](discovery-eval-results.json). The December 24 live Gemini results above describe the previous deployed build; rerun hosted evaluation after deploying the update. JavaScript syntax and backend integration checks passed; full browser UI verification must be repeated on the deployed build because Chromium was unavailable in the local test environment.

@@ -126,9 +126,27 @@ async def run(uid,token,text,emit):
                                 return await reply(f'That quantity would exceed your earlier ₹{old_budget} budget. What new budget should I use?','clarify')
                             await call('add_to_cart',dish_id=line['dish']['id'],quantity=f['quantity'],action='set')
                             return await preview()
-                    f=parse(t); f,cost,used=await llm_plan(text,f,state)
+                    f=parse(t)
+                    selected=re.search(r'\bdish (d\d{4})\b',t)
+                    discovery=not re.search(r'\b(order|add|swap|get me|buy)\b',t) and bool(re.search(r'\b(closest|nearest|top[- ]rated|highest[- ]rated|best sellers?|bestsellers?|popular dishes|recommend)\b',t))
+                    f,cost,used=(f,0,False) if selected or discovery else await llm_plan(text,f,state)
                     await emit({'type':'usage','cost_usd':cost,'llm':used})
-                    if not any(k in f for k in ('query','cuisine','restaurant','dessert','min_spice','max_spice','diet','budget','max_eta')) and not any(x in t for x in ('lunch','dinner','breakfast','meal','snack')):
+                    if discovery:
+                        sort='distance' if re.search(r'\b(closest|nearest)\b',t) else 'bestsellers' if re.search(r'\b(best sellers?|bestsellers?|popular dishes)\b',t) else 'rating'
+                        args={k:f[k] for k in ('cuisine','diet','max_eta','min_spice','max_spice','allergens') if k in f}
+                        args.update(max_price=f.get('budget',p.budget),sort_by=sort,limit=5)
+                        if f.get('restaurant'):args['query']=f['restaurant']
+                        elif f.get('query') and not re.search(r'\b(restaurant|restaurants|best seller|bestseller|recommend)\b',f['query'],re.I):args['query']=f['query']
+                        results=(await call('search_restaurants',**args))['restaurants']
+                        if not results:return await reply('No matching open restaurants within your saved preferences and budget. Would you like to change your search?','no_match')
+                        basis='your saved coordinates' if p.lat is not None and p.lng is not None else 'the city centre (set delivery coordinates for a more accurate result)'
+                        lines=[]
+                        for r in results:
+                            d=r['dishes'][0]
+                            label=f"{d['simulated_sales']} simulated servings ordered" if sort=='bestsellers' and d['simulated_sales'] else 'top-rated matching pick'
+                            lines.append(f"{r['name']} · ★ {r['rating']:.1f} · {r['distance_km']:.2f} km — {d['name']}, ₹{d['price']}, {d['eta_minutes']} min ({label}; dish ★ {d['rating']:.1f})")
+                        return await reply('Here are matching recommendations. Distance is from '+basis+'. Bestseller rankings use simulated orders, with ratings as a fallback. No items were added.\n'+'\n'.join(lines),'discovery',restaurants=results)
+                    if not selected and not re.search(r'\b(closest|nearest|top[- ]rated|highest[- ]rated|best sellers?|bestsellers?)\b',t) and not any(k in f for k in ('query','cuisine','restaurant','dessert','min_spice','max_spice','diet','budget','max_eta')) and not f.get('allergens') and not any(x in t for x in ('lunch','dinner','breakfast','meal','snack')):
                         return await reply('What are you in the mood for: a cuisine, a dish, or a budget?','clarify')
                     if 'swap' in t:
                         prior=state.get('constraints',{})
@@ -146,12 +164,20 @@ async def run(uid,token,text,emit):
                     if query and 'swap' not in t:args['query']=query
                     if f.get('dessert'):args['cuisine']='desserts'
                     if f.get('restaurant'):args['query']=f['restaurant']
+                    if selected:args['query']=selected[1].upper()
+                    if re.search(r'\b(closest|nearest)\b',t):args['sort_by']='distance'
+                    elif re.search(r'\b(best sellers?|bestsellers?)\b',t):args['sort_by']='bestsellers'
+                    elif re.search(r'\b(top[- ]rated|highest[- ]rated)\b',t):args['sort_by']='rating'
                     res=await call('search_restaurants',**args)
                     found=[(r,d) for r in res['restaurants'] for d in r['dishes']]
                     if 'swap' in t:found=[(r,d) for r,d in found if d['id']!=line['dish']['id'] and 'paneer' not in d['name'].lower()]
                     if f.get('dessert'):found=[(r,d) for r,d in found if d['name'].split(' (')[0].lower() in DESSERTS]
                     if not found:return await reply('I could not find an open restaurant in your city with a matching safe dish within your constraints. Would you like a different dish or budget?','no_match')
-                    r,d=sorted(found,key=lambda rd:(-rd[1]['rating'],rd[1]['price'],rd[1]['eta_minutes']))[0]
+                    if args.get('sort_by')=='distance':key=lambda rd:(rd[0]['distance_km'],-rd[1]['rating'],rd[1]['price'])
+                    elif args.get('sort_by')=='bestsellers':key=lambda rd:(-rd[1]['simulated_sales'],-rd[1]['rating'],rd[1]['price'])
+                    elif args.get('sort_by')=='rating':key=lambda rd:(-rd[0]['rating'],-rd[1]['rating'],rd[1]['price'])
+                    else:key=lambda rd:(-rd[1]['rating'],rd[1]['price'],rd[1]['eta_minutes'])
+                    r,d=sorted(found,key=key)[0]
                     menu=await call('get_menu',restaurant_id=r['id'])
                     if not any(x['id']==d['id'] for x in menu['dishes']):raise c.DomainError('The dish is no longer available.')
                     if 'swap' in t:
