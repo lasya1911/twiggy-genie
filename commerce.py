@@ -1,0 +1,204 @@
+"""Persistent commerce domain. All mutations are checked inside SQLite transactions."""
+import json, os, sqlite3, secrets, time, math, hashlib, hmac, re
+from pathlib import Path
+from typing import Literal
+from pydantic import BaseModel, Field, ConfigDict
+BASE=Path(__file__).parent
+DATA=BASE/'data'
+RESTAURANTS={r['id']:r for r in json.loads((DATA/'restaurants.json').read_text())}
+DISHES={d['id']:d for d in json.loads((DATA/'dishes.json').read_text())}
+CITIES={'Bengaluru':(12.9716,77.5946),'Mumbai':(19.076,72.8777),'Delhi':(28.6139,77.209),'Hyderabad':(17.385,78.4867),'Chennai':(13.0827,80.2707),'Pune':(18.5204,73.8567)}
+Diet=Literal['veg','jain','eggetarian','nonveg']
+class DomainError(Exception): pass
+class Profile(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    diet:Diet='veg'
+    allergens:list[str]=Field(default_factory=list,max_length=30)
+    city:Literal['Bengaluru','Mumbai','Delhi','Hyderabad','Chennai','Pune']='Bengaluru'
+    budget:int=Field(default=500,ge=1,le=100000)
+    address:str=Field(default='City centre (demo)',max_length=500)
+    lat:float|None=Field(default=None,ge=-90,le=90)
+    lng:float|None=Field(default=None,ge=-180,le=180)
+class Dish(BaseModel):
+    id:str; restaurant_id:str; name:str; veg_type:str; jain_friendly:bool; spice_level:int
+    allergens:list[str]; price:int; prep_minutes:int; rating:float; eta_minutes:int
+class Restaurant(BaseModel):
+    id:str; name:str; city:str; cuisine:str; rating:float; is_open:bool; price_band:int
+    eta_minutes:int; dishes:list[Dish]; open_hours:str
+class SearchResult(BaseModel):
+    restaurants:list[Restaurant]
+class MenuResult(BaseModel):
+    restaurant:Restaurant; dishes:list[Dish]
+class Line(BaseModel):
+    dish:Dish; quantity:int; subtotal:int
+class Cart(BaseModel):
+    items:list[Line]; total:int; eta_minutes:int; currency:str='INR'; revision:int
+class Preview(BaseModel):
+    cart:Cart; confirmation_id:str; expires_at:float; requires_extra_confirmation:bool; address:str
+class Order(BaseModel):
+    order_id:str; status:str; cart:Cart; address:str; placed_at:float; history:list[str]
+def db():
+    c=sqlite3.connect(os.getenv('TWIGGY_DB',str(BASE/'twiggy.sqlite3')),timeout=15,isolation_level=None)
+    c.row_factory=sqlite3.Row
+    return c
+def init():
+    with db() as c:
+        c.executescript("""PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,token TEXT UNIQUE,profile TEXT,cart TEXT DEFAULT '{}',revision INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id TEXT,revision INTEGER,expires REAL,used INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,cart TEXT,address TEXT,placed REAL,cancelled INTEGER DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS orders_owner ON orders(user_id);""")
+def password_hash(p,salt=None):
+    salt=salt or secrets.token_hex(16)
+    return salt+':'+hashlib.scrypt(p.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
+def create_user(p,email=None,password=None):
+    token=secrets.token_urlsafe(32); uid=secrets.token_hex(16)
+    try:
+        with db() as c: c.execute('INSERT INTO users(id,email,password,token,profile) VALUES(?,?,?,?,?)',(uid,email.lower().strip() if email else None,password_hash(password) if password else None,hashlib.sha256(token.encode()).hexdigest(),p.model_dump_json()))
+    except sqlite3.IntegrityError: raise DomainError('Account already exists.')
+    return token
+def login(email,password):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        user=c.execute('SELECT * FROM users WHERE email=?',(email.lower().strip(),)).fetchone()
+        if not user or not user['password'] or not hmac.compare_digest(user['password'],password_hash(password,user['password'].split(':')[0])): raise DomainError('Invalid email or password.')
+        token=secrets.token_urlsafe(32)
+        c.execute('UPDATE users SET token=? WHERE id=?',(hashlib.sha256(token.encode()).hexdigest(),user['id']))
+    return token
+def authenticate(token):
+    if not token: raise DomainError('Missing bearer token.')
+    with db() as c: row=c.execute('SELECT id FROM users WHERE token=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+    if not row: raise DomainError('Invalid bearer token.')
+    return row['id']
+def user(c,uid):
+    row=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
+    if not row: raise DomainError('Unknown user.')
+    return row,Profile.model_validate_json(row['profile'])
+def profile(uid):
+    with db() as c:return user(c,uid)[1]
+def update_profile(uid,p):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row,_=user(c,uid)
+        kept={k:v for k,v in json.loads(row['cart']).items() if compatible(DISHES[k],p) and RESTAURANTS[DISHES[k]['restaurant_id']]['city']==p.city}
+        c.execute('UPDATE users SET profile=?,cart=?,revision=revision+1 WHERE id=?',(p.model_dump_json(),json.dumps(kept),uid))
+    return p
+def norm(x):
+    x=x.lower().strip().replace(' ','_').replace('-','_')
+    return {'peanuts':'peanut','groundnut':'peanut','groundnuts':'peanut','milk':'dairy','eggs':'egg','nuts':'tree_nut','tree_nuts':'tree_nut','wheat':'gluten','prawns':'shellfish','shrimp':'shellfish','soya':'soy'}.get(x,x)
+def actual_allergens(d):
+    a={norm(x) for x in d['allergens']}; n=d['name'].lower()
+    if 'prawn' in n or 'crab' in n: a.add('shellfish')
+    if 'egg' in n or d['veg_type']=='egg': a.add('egg')
+    if 'peanut' in n: a.add('peanut')
+    if any(x in n for x in ('paneer','butter','custard','rasmalai','makhani')): a.add('dairy')
+    return a
+def compatible(d,p,extra=(),diet=None):
+    if p.diet=='jain' and not (d['veg_type']=='veg' and d['jain_friendly']):return False
+    if p.diet=='veg' and d['veg_type']!='veg':return False
+    if p.diet=='eggetarian' and d['veg_type']=='nonveg':return False
+    if diet=='jain' and not (d['veg_type']=='veg' and d['jain_friendly']):return False
+    if diet=='veg' and d['veg_type']!='veg':return False
+    if diet=='eggetarian' and d['veg_type']=='nonveg':return False
+    return not (actual_allergens(d)&{norm(x) for x in [*p.allergens,*extra]})
+def eta(d,p):
+    r=RESTAURANTS[d['restaurant_id']]; a,b=CITIES[p.city]
+    if p.lat is not None and p.lng is not None:a,b=p.lat,p.lng
+    a,b,x,y=map(math.radians,(a,b,r['lat'],r['lng']))
+    km=6371*2*math.asin(min(1,math.sqrt(math.sin((x-a)/2)**2+math.cos(a)*math.cos(x)*math.sin((y-b)/2)**2)))
+    return d['prep_minutes']+math.ceil(km*1.3/25*60)+3
+def dish(d,p):
+    return Dish(**{**d,'allergens':sorted(actual_allergens(d))},eta_minutes=eta(d,p))
+def restaurant(r,ds,p):
+    return Restaurant(**{k:r[k] for k in ('id','name','city','cuisine','rating','is_open','price_band','open_hours')},eta_minutes=min((d.eta_minutes for d in ds),default=0),dishes=ds)
+def search(uid,cuisine=None,query=None,city=None,diet=None,veg=None,max_price=None,min_rating=None,max_eta=None,max_spice=None,min_spice=None,allergens=None,limit=30):
+    p=profile(uid)
+    if city and city.lower()!=p.city.lower():return SearchResult(restaurants=[])
+    if veg is True: diet='veg'
+    rs=[]
+    for r in RESTAURANTS.values():
+        if not r['is_open'] or r['city']!=p.city or (cuisine and cuisine.lower() not in r['cuisine'].lower()) or (min_rating is not None and r['rating']<min_rating):continue
+        ds=[]
+        for d in DISHES.values():
+            if d['restaurant_id']!=r['id'] or not compatible(d,p,allergens or [],diet):continue
+            if query and query.lower() not in (r['name']+' '+d['name']+' '+r['cuisine']).lower():continue
+            if max_price is not None and d['price']>max_price:continue
+            if max_eta is not None and eta(d,p)>max_eta:continue
+            if min_spice is not None and d['spice_level']<min_spice:continue
+            if max_spice is not None and d['spice_level']>max_spice:continue
+            ds.append(dish(d,p))
+        if ds:rs.append(restaurant(r,sorted(ds,key=lambda x:(-x.rating,x.price,x.eta_minutes)),p))
+    return SearchResult(restaurants=sorted(rs,key=lambda r:(-r.rating,r.eta_minutes))[:limit])
+def menu(uid,rid):
+    p=profile(uid);r=RESTAURANTS.get(rid)
+    if not r or r['city']!=p.city:raise DomainError('Restaurant not available in your city.')
+    ds=[dish(d,p) for d in DISHES.values() if d['restaurant_id']==rid and compatible(d,p)]
+    return MenuResult(restaurant=restaurant(r,[],p),dishes=ds)
+def check(d,p):
+    if not d:raise DomainError('Unknown dish.')
+    r=RESTAURANTS[d['restaurant_id']]
+    if r['city']!=p.city:raise DomainError('Outside delivery city.')
+    if not r['is_open']:raise DomainError('Restaurant is closed.')
+    if not compatible(d,p):raise DomainError('Dish conflicts with your diet or allergens.')
+def makecart(row,p):
+    lines=[Line(dish=dish(DISHES[k],p),quantity=q,subtotal=DISHES[k]['price']*q) for k,q in json.loads(row['cart']).items()]
+    return Cart(items=lines,total=sum(l.subtotal for l in lines),eta_minutes=max((l.dish.eta_minutes for l in lines),default=0),revision=row['revision'])
+def view(uid):
+    with db() as c:return makecart(*user(c,uid))
+def add(uid,dish_id,quantity=1,action='add',replace_dish_id=None):
+    if quantity<0 or quantity>99:raise DomainError('Quantity must be between 0 and 99.')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');row,p=user(c,uid);cart=json.loads(row['cart'])
+        if action=='remove' or quantity==0:cart.pop(dish_id,None)
+        else:
+            check(DISHES.get(dish_id),p)
+            if action=='replace':
+                if not replace_dish_id or replace_dish_id not in cart:raise DomainError('Choose an existing item to replace.')
+                cart.pop(replace_dish_id)
+            cart[dish_id]=cart.get(dish_id,0)+quantity if action=='add' else quantity
+            if cart[dish_id]>99:raise DomainError('Maximum 99 per dish.')
+        c.execute('UPDATE users SET cart=?,revision=revision+1 WHERE id=?',(json.dumps(cart),uid))
+        return makecart(*user(c,uid))
+def validated_cart(row,p):
+    cart=makecart(row,p)
+    if not cart.items:raise DomainError('Cart is empty.')
+    for l in cart.items:check(DISHES[l.dish.id],p)
+    return cart
+def preview(uid):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');row,p=user(c,uid);cart=validated_cart(row,p)
+        cid=secrets.token_urlsafe(24);expires=time.time()+300
+        c.execute('UPDATE confirmations SET used=1 WHERE user_id=? AND used=0',(uid,))
+        c.execute('INSERT INTO confirmations(id,user_id,revision,expires) VALUES(?,?,?,?)',(cid,uid,cart.revision,expires))
+        return Preview(cart=cart,confirmation_id=cid,expires_at=expires,requires_extra_confirmation=cart.total>2000,address=p.address)
+STAGES=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED']
+def order_obj(o):
+    end=o['cancelled'] if o['cancelled']>1 else time.time()
+    step=min(4,max(0,int((end-o['placed'])/float(os.getenv('ORDER_STAGE_SECONDS','15')))))
+    status='CANCELLED' if o['cancelled'] else STAGES[step]
+    return Order(order_id=o['id'],status=status,cart=Cart.model_validate_json(o['cart']),address=o['address'],placed_at=o['placed'],history=STAGES[:step+1]+(['CANCELLED'] if o['cancelled'] else []))
+def place(uid,confirmation_id,high_value_confirmed=False):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');row,p=user(c,uid)
+        conf=c.execute('SELECT * FROM confirmations WHERE id=? AND user_id=?',(confirmation_id,uid)).fetchone()
+        if not conf or conf['used'] or conf['expires']<=time.time() or conf['revision']!=row['revision']:raise DomainError('Invalid, expired or stale confirmation. Preview again.')
+        cart=validated_cart(row,p)
+        if cart.total>2000 and not high_value_confirmed:raise DomainError('Extra explicit confirmation is required above ₹2,000.')
+        oid='T'+secrets.token_hex(8).upper()
+        c.execute('INSERT INTO orders(id,user_id,cart,address,placed) VALUES(?,?,?,?,?)',(oid,uid,cart.model_dump_json(),p.address,time.time()))
+        c.execute('UPDATE confirmations SET used=1 WHERE id=?',(confirmation_id,))
+        c.execute("UPDATE users SET cart='{}',revision=revision+1 WHERE id=?",(uid,))
+        return order_obj(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
+def track(uid,order_id=None):
+    with db() as c:
+        o=c.execute('SELECT * FROM orders WHERE user_id=? AND id=?',(uid,order_id)).fetchone() if order_id else c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY placed DESC LIMIT 1',(uid,)).fetchone()
+        if not o:raise DomainError('Order not found.')
+        return order_obj(o)
+def cancel(uid,order_id):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        o=c.execute('SELECT * FROM orders WHERE user_id=? AND id=?',(uid,order_id)).fetchone()
+        if not o:raise DomainError('Order not found.')
+        if order_obj(o).status in ('OUT_FOR_DELIVERY','DELIVERED'):raise DomainError('Order is too far along to cancel.')
+        c.execute('UPDATE orders SET cancelled=? WHERE id=?',(time.time(),order_id))
+        return order_obj(c.execute('SELECT * FROM orders WHERE id=?',(order_id,)).fetchone())
