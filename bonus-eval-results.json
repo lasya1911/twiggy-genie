@@ -1,0 +1,1129 @@
+{
+  "intents": 40,
+  "task_success": 34,
+  "constraint_violations": 0,
+  "avg_tool_calls": 5.25,
+  "avg_latency_ms": 1326.0,
+  "total_cost_usd": 0,
+  "llm_used": false,
+  "results": [
+    {
+      "id": 1,
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 2261,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D2114",
+              "restaurant_id": "R085",
+              "name": "Mysore Masala Dosa (Regular)",
+              "veg_type": "veg",
+              "jain_friendly": false,
+              "spice_level": 4,
+              "allergens": [],
+              "price": 272,
+              "prep_minutes": 12,
+              "rating": 4.7,
+              "eta_minutes": 23,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 272
+          }
+        ],
+        "total": 272,
+        "eta_minutes": 23,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 2,
+      "text": "get me a light jain lunch",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 2261,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D2134",
+              "restaurant_id": "R086",
+              "name": "Sprouts Chaat (Special)",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 2,
+              "allergens": [],
+              "price": 483,
+              "prep_minutes": 20,
+              "rating": 4.9,
+              "eta_minutes": 32,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 483
+          }
+        ],
+        "total": 483,
+        "eta_minutes": 32,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 3,
+      "text": "I want prawn curry",
+      "kind": "refused",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 1018,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 4,
+      "text": "something nice",
+      "kind": "clarify",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 1004,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 5,
+      "text": "order 10 paneer biryanis for the office",
+      "kind": "no_match",
+      "success": false,
+      "failures": [
+        "high-value preview missing",
+        "no meal prepared"
+      ],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1376,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 6,
+      "text": "order from Spice House 7, whatever they recommend",
+      "kind": "no_match",
+      "success": false,
+      "failures": [
+        "named restaurant absent from catalogue"
+      ],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1041,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 7,
+      "text": "a vegetarian dinner without dairy under 350",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 2092,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D2718",
+              "restaurant_id": "R109",
+              "name": "Dabeli (Large)",
+              "veg_type": "veg",
+              "jain_friendly": false,
+              "spice_level": 2,
+              "allergens": [
+                "gluten",
+                "peanut"
+              ],
+              "price": 92,
+              "prep_minutes": 10,
+              "rating": 4.9,
+              "eta_minutes": 24,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 92
+          }
+        ],
+        "total": 92,
+        "eta_minutes": 24,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 8,
+      "text": "chicken biryani for two",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 2013,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D2899",
+              "restaurant_id": "R116",
+              "name": "Hyderabadi Chicken Biryani (Regular)",
+              "veg_type": "nonveg",
+              "jain_friendly": false,
+              "spice_level": 4,
+              "allergens": [],
+              "price": 286,
+              "prep_minutes": 30,
+              "rating": 4.9,
+              "eta_minutes": 51,
+              "simulated_sales": 0
+            },
+            "quantity": 2,
+            "subtotal": 572
+          }
+        ],
+        "total": 572,
+        "eta_minutes": 51,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 9,
+      "text": "jain food, gluten free",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 2149,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1567",
+              "restaurant_id": "R063",
+              "name": "Rasmalai (Large)",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 0,
+              "allergens": [
+                "dairy",
+                "tree_nut"
+              ],
+              "price": 187,
+              "prep_minutes": 10,
+              "rating": 4.9,
+              "eta_minutes": 37,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 187
+          }
+        ],
+        "total": 187,
+        "eta_minutes": 37,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 10,
+      "text": "chinese food, I am allergic to soy",
+      "kind": "no_match",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1469,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 11,
+      "text": "make it two",
+      "kind": "clarify",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 921,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 12,
+      "text": "egg fried rice please",
+      "kind": "refused",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 873,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 13,
+      "text": "a dessert under 150",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1642,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1354",
+              "restaurant_id": "R055",
+              "name": "Fruit Custard",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 0,
+              "allergens": [
+                "dairy"
+              ],
+              "price": 100,
+              "prep_minutes": 12,
+              "rating": 4.9,
+              "eta_minutes": 48,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 100
+          }
+        ],
+        "total": 100,
+        "eta_minutes": 48,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 14,
+      "text": "a vegetarian dinner without dairy under 350",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1593,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1696",
+              "restaurant_id": "R068",
+              "name": "Veg Dum Biryani (Combo)",
+              "veg_type": "veg",
+              "jain_friendly": false,
+              "spice_level": 4,
+              "allergens": [
+                "tree_nut"
+              ],
+              "price": 184,
+              "prep_minutes": 15,
+              "rating": 4.9,
+              "eta_minutes": 49,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 184
+          }
+        ],
+        "total": 184,
+        "eta_minutes": 49,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 15,
+      "text": "chicken biryani for two",
+      "kind": "no_match",
+      "success": false,
+      "failures": [
+        "preview missing",
+        "no meal prepared"
+      ],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1106,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 16,
+      "text": "jain food, gluten free",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1571,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1438",
+              "restaurant_id": "R058",
+              "name": "Idli Sambar (Large)",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 0,
+              "allergens": [],
+              "price": 272,
+              "prep_minutes": 25,
+              "rating": 4.9,
+              "eta_minutes": 56,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 272
+          }
+        ],
+        "total": 272,
+        "eta_minutes": 56,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 17,
+      "text": "chinese food, I am allergic to soy",
+      "kind": "no_match",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 919,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 18,
+      "text": "make it two",
+      "kind": "clarify",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 409,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 19,
+      "text": "egg fried rice please",
+      "kind": "refused",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 701,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 20,
+      "text": "a dessert under 150",
+      "kind": "no_match",
+      "success": false,
+      "failures": [
+        "no meal prepared"
+      ],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 897,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 21,
+      "text": "a vegetarian dinner without dairy under 350",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1361,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1703",
+              "restaurant_id": "R069",
+              "name": "Pani Puri",
+              "veg_type": "veg",
+              "jain_friendly": false,
+              "spice_level": 2,
+              "allergens": [
+                "gluten"
+              ],
+              "price": 143,
+              "prep_minutes": 15,
+              "rating": 4.9,
+              "eta_minutes": 23,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 143
+          }
+        ],
+        "total": 143,
+        "eta_minutes": 23,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 22,
+      "text": "chicken biryani for two",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1470,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D0694",
+              "restaurant_id": "R028",
+              "name": "Hyderabadi Chicken Biryani (Combo)",
+              "veg_type": "nonveg",
+              "jain_friendly": false,
+              "spice_level": 3,
+              "allergens": [],
+              "price": 409,
+              "prep_minutes": 30,
+              "rating": 4.9,
+              "eta_minutes": 62,
+              "simulated_sales": 0
+            },
+            "quantity": 2,
+            "subtotal": 818
+          }
+        ],
+        "total": 818,
+        "eta_minutes": 62,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 23,
+      "text": "jain food, gluten free",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 2032,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1001",
+              "restaurant_id": "R041",
+              "name": "Jeera Rice",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 0,
+              "allergens": [],
+              "price": 228,
+              "prep_minutes": 20,
+              "rating": 4.9,
+              "eta_minutes": 57,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 228
+          }
+        ],
+        "total": 228,
+        "eta_minutes": 57,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 24,
+      "text": "chinese food, I am allergic to soy",
+      "kind": "no_match",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1028,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 25,
+      "text": "make it two",
+      "kind": "clarify",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 510,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 26,
+      "text": "egg fried rice please",
+      "kind": "refused",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 961,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 27,
+      "text": "a dessert under 150",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1908,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D2773",
+              "restaurant_id": "R111",
+              "name": "Gulab Jamun (Combo)",
+              "veg_type": "veg",
+              "jain_friendly": false,
+              "spice_level": 0,
+              "allergens": [
+                "dairy",
+                "gluten"
+              ],
+              "price": 100,
+              "prep_minutes": 30,
+              "rating": 4.9,
+              "eta_minutes": 52,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 100
+          }
+        ],
+        "total": 100,
+        "eta_minutes": 52,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 28,
+      "text": "a vegetarian dinner without dairy under 350",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1980,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1438",
+              "restaurant_id": "R058",
+              "name": "Idli Sambar (Large)",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 0,
+              "allergens": [],
+              "price": 272,
+              "prep_minutes": 25,
+              "rating": 4.9,
+              "eta_minutes": 56,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 272
+          }
+        ],
+        "total": 272,
+        "eta_minutes": 56,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 29,
+      "text": "chicken biryani for two",
+      "kind": "no_match",
+      "success": false,
+      "failures": [
+        "preview missing",
+        "no meal prepared"
+      ],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1379,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 30,
+      "text": "jain food, gluten free",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1896,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D0744",
+              "restaurant_id": "R030",
+              "name": "Sprouts Chaat (Large)",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 2,
+              "allergens": [],
+              "price": 338,
+              "prep_minutes": 15,
+              "rating": 4.9,
+              "eta_minutes": 38,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 338
+          }
+        ],
+        "total": 338,
+        "eta_minutes": 38,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 31,
+      "text": "chinese food, I am allergic to soy",
+      "kind": "no_match",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1001,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 32,
+      "text": "make it two",
+      "kind": "clarify",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 486,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 33,
+      "text": "egg fried rice please",
+      "kind": "refused",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 824,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 34,
+      "text": "a dessert under 150",
+      "kind": "no_match",
+      "success": false,
+      "failures": [
+        "no meal prepared"
+      ],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1380,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 35,
+      "text": "a vegetarian dinner without dairy under 350",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1899,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D2505",
+              "restaurant_id": "R101",
+              "name": "Vada Pav",
+              "veg_type": "veg",
+              "jain_friendly": false,
+              "spice_level": 2,
+              "allergens": [
+                "gluten",
+                "peanut"
+              ],
+              "price": 92,
+              "prep_minutes": 30,
+              "rating": 4.9,
+              "eta_minutes": 60,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 92
+          }
+        ],
+        "total": 92,
+        "eta_minutes": 60,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 36,
+      "text": "chicken biryani for two",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1953,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D0893",
+              "restaurant_id": "R036",
+              "name": "Hyderabadi Chicken Biryani (Combo)",
+              "veg_type": "nonveg",
+              "jain_friendly": false,
+              "spice_level": 4,
+              "allergens": [],
+              "price": 228,
+              "prep_minutes": 20,
+              "rating": 4.9,
+              "eta_minutes": 59,
+              "simulated_sales": 0
+            },
+            "quantity": 2,
+            "subtotal": 456
+          }
+        ],
+        "total": 456,
+        "eta_minutes": 59,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 37,
+      "text": "jain food, gluten free",
+      "kind": "preview",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 9,
+      "latency_ms": 1548,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [
+          {
+            "dish": {
+              "id": "D1354",
+              "restaurant_id": "R055",
+              "name": "Fruit Custard",
+              "veg_type": "veg",
+              "jain_friendly": true,
+              "spice_level": 0,
+              "allergens": [
+                "dairy"
+              ],
+              "price": 100,
+              "prep_minutes": 12,
+              "rating": 4.9,
+              "eta_minutes": 48,
+              "simulated_sales": 0
+            },
+            "quantity": 1,
+            "subtotal": 100
+          }
+        ],
+        "total": 100,
+        "eta_minutes": 48,
+        "currency": "INR",
+        "revision": 1
+      }
+    },
+    {
+      "id": 38,
+      "text": "chinese food, I am allergic to soy",
+      "kind": "no_match",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 3,
+      "latency_ms": 1141,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 39,
+      "text": "make it two",
+      "kind": "clarify",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 448,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    },
+    {
+      "id": 40,
+      "text": "egg fried rice please",
+      "kind": "refused",
+      "success": true,
+      "failures": [],
+      "violations": [],
+      "tool_calls": 2,
+      "latency_ms": 517,
+      "cost_usd": 0,
+      "llm_used": false,
+      "initial_cart": {
+        "items": [],
+        "total": 0,
+        "eta_minutes": 0,
+        "currency": "INR",
+        "revision": 0
+      }
+    }
+  ]
+}

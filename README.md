@@ -237,3 +237,30 @@ python tests/mcp_security.py
 | Successful LLM planning | 21/40 | 0/40 (deterministic run) |
 
 See [final-hosted-eval-results.json](final-hosted-eval-results.json) and [safety-eval-results.json](safety-eval-results.json). The additional view_cart check on preview accounts for the modest increase in tool calls. All three regression suites passed. The six unavailable exact catalogue requests remain documented failures. The final local numbers are not claimed to be hosted performance; run the evaluation again after deploying the hardening patch.
+
+## Optional features update (December 25)
+
+All eight original MCP tools and their contracts remain unchanged.
+
+- **Preference memory (G2):** ask “Show my usual order”. Genie counts dishes from up to 50 of the authenticated user's non-cancelled past orders and rechecks each suggested dish using the existing search MCP tool, current profile, explicit exclusions, budget, open restaurant and city. Nothing is added until you select a dish; a fresh preview is still required. No cross-account history is returned.
+- **Hinglish:** type “Mujhe kuch teekha chahiye, 300 ke andar, 30 minute mein, bina moongfali, main veg hoon”. Common Roman-script Hindi phrases for budgets, time, allergies, meal preferences, quantity changes, and explicit confirmation are normalized before the existing planner. Some replies include a short Hinglish introduction and the precise English details. Unrecognized negative phrases trigger clarification rather than an action. This is limited Hinglish support, not a comprehensive Hindi translator.
+- **Voice ordering:** the microphone button uses browser-native speech recognition (English India or English US). The transcript is placed in the editable message box and never automatically submitted; the user still presses Send and explicitly approves a pending order. “Read replies aloud” is opt-in and uses browser speech synthesis. Browser support varies, microphone permission is required, and the browser may process speech through its own provider. Typing remains available. No additional server speech API or fee is needed.
+- **Group ordering:** create a group with a total budget, copy the invitation link, and invite up to 19 friends in the same city to sign in or create a demo profile and join. A group card updates every four seconds while open. Each person can edit only their own lines; anyone with the unguessable invitation and an authenticated same-city account can join until it expires after 24 hours. All dishes are checked against the host and joined members' dietary restrictions, per-meal budgets as applicable, closed restaurants, and the group total. If a newly joined person has an incompatible preference, members must remove conflicting items before importing. Only the host can atomically import the group into an **empty** personal cart. Import marks the group as closed, does not place any order, bounds the new cart by the group budget and combined restrictions, and requires the ordinary fresh Genie preview and explicit approval. Group order checkout is for one delivery address; payments and bill splitting are out of scope.
+- **Time-of-day picks:** ask “What should I eat now?” for breakfast, lunch, snack or dinner recommendations based on current IST, filtered through the normal MCP search. This implements the prompt's *time of day or weather* option without an extra weather provider; live weather recommendations are not included.
+
+### Verification of optional features
+
+Run against a fresh local instance (see setup above):
+
+```bash
+python tests/bonus.py
+python tests/mcp_security.py
+python tests/guardrail_regressions.py
+python tests/discovery.py
+python evals.py --output bonus-eval-results.json
+node --check static/app.js
+```
+
+Local HTTP regression tests passed for Hinglish budgets/allergens/ETA, explicit confirmation, negative cancellation, history isolation, time-based suggestions, group membership and ownership, aggregate budget, dietary restrictions, import and replay protection. All three existing integration suites also passed. The final local 40-intent deterministic run: **34/40 (85%) task success, 0 measured constraint violations, 5.25 mean tool calls, 1326.0 ms mean latency, $0 model cost**. See [bonus-eval-results.json](bonus-eval-results.json). The same six unavailable catalogue matches remain documented misses. These results do not assert hosted performance or hidden-test success.
+
+Optional browser test: `python tests/bonus_browser.py` with Playwright (`pip install playwright`) and a locally installed Chromium (set `CHROMIUM_PATH` if needed). It is designed to mock speech APIs and check the browser group invitation flow. It could not run in the development environment because the Chromium executable was missing. Actual microphone and spoken output need a supported browser and manual permission/verification after deployment. No claim of live deployment of these additions is made until the upload and Render redeploy are verified.

@@ -7,10 +7,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import commerce as c
 import agent
+import extras
 from tools_server import mcp,AuthMCP
 @asynccontextmanager
 async def lifespan(app):
     c.init()
+    extras.init()
     async with mcp.session_manager.run():yield
 app=FastAPI(title='Twiggy Commerce',version='1.0.0',lifespan=lifespan)
 @app.exception_handler(c.DomainError)
@@ -106,6 +108,25 @@ async def chat(body:Chat,a=Depends(auth)):
         finally:
             if not task.done():task.cancel()
     return StreamingResponse(stream(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+class GroupCreate(BaseModel):
+    budget:int=Field(ge=1,le=10000000)
+class GroupEdit(BaseModel):
+    dish_id:str
+    quantity:int=Field(ge=0,le=99)
+@app.post('/api/groups')
+def create_group(body:GroupCreate,a=Depends(auth)):return extras.create(a[0],body.budget)
+@app.post('/api/groups/{code}/join')
+def join_group(code:str,a=Depends(auth)):return extras.join(a[0],code)
+@app.get('/api/groups/{code}')
+def view_group(code:str,a=Depends(auth)):return extras.view(a[0],code)
+@app.post('/api/groups/{code}/items')
+def edit_group(code:str,body:GroupEdit,a=Depends(auth)):return extras.edit(a[0],code,body.dish_id,body.quantity)
+@app.post('/api/groups/{code}/import')
+async def import_group(code:str,a=Depends(auth)):
+    async with agent.LOCKS[a[0]]:
+        cart=extras.transfer(a[0],code)
+        agent.STATES.pop(a[0],None)
+        return cart
 @app.get('/health')
 def health():return {'status':'ok','restaurants':len(c.RESTAURANTS),'dishes':len(c.DISHES)}
 @app.get('/')

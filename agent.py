@@ -4,13 +4,45 @@ from collections import defaultdict
 from mcp.client.streamable_http import streamablehttp_client
 from mcp import ClientSession
 import commerce as c
+import extras
 import httpx
 STATES=defaultdict(dict)
 LOCKS=defaultdict(asyncio.Lock)
-YES=re.compile(r'^(yes|yes please|confirm|confirm order|place order|go ahead|haan|हाँ|order it|yes order it)[.! ]*$',re.I)
+YES=re.compile(r'^(yes|yes please|haan ji|ha ji|han ji|haan kar do|confirm|confirm order|place order|go ahead|haan|हाँ|order it|yes order it)[.! ]*$',re.I)
 NAMES=sorted({d['name'].split(' (')[0].lower() for d in c.DISHES.values()},key=len,reverse=True)
 CUISINES=sorted({r['cuisine'].lower() for r in c.RESTAURANTS.values()},key=len,reverse=True)
 DESSERTS={'chocolate brownie','fruit custard','gulab jamun','rasmalai','peanut chikki'}
+# Deliberately limited, deterministic Hinglish vocabulary. Never translate ambiguous
+# confirmation or cancellation into an unconditional approval.
+HINGLISH=re.compile(r"\b(?:chahiye|mujhe|kuch|teekha|tikha|mirchi|bina|nahi|nahin|rupaye|rupe|andar|kitna|kaise|karo|kar do|karna|mera|meri|wala|waala|do kar|badal|kam|paas|nashta|khana|sasta|moongfali|jeena|haan|doodh|anda|gehun|mat)\b",re.I)
+def normalize_hinglish(text):
+    t=text.lower().strip()
+    if not HINGLISH.search(t):return text
+    # Negations and allergen names before broad action phrases.
+    for pattern,replacement in [
+        (r'\b(?:cancel mat karo|cancel nahi karna|cancel nahin karna|cancel nahi karo|mat cancel karo)\b',"do not cancel"),
+        (r'\b(?:mat hatao|remove mat karo)\b',"do not remove"),
+        (r'\b(?:moongphali|moongfali|mungfali|mungphali)\b','peanut'),
+        (r'\b(?:doodh|dudh)\b','dairy'),(r'\b(?:anda|ande)\b','egg'),(r'\b(?:gehun|gehu|atta)\b','gluten'),
+        (r'\b(?:bina|bagair)\s+','without '),
+        (r'\b(peanuts?|dairy|gluten|egg|soy|shellfish|wheat|milk)\s+(?:bilkul\s+)?(?:nahi|nahin|mat)(?:\s+chahiye)?\b',r'no \1'),
+        (r'\b(?:kam teekha|kam tikha|kam spicy|zyada teekha nahi|zyada tikha nahi)\b','less spicy'),
+        (r'\b(?:teekha|tikha|mirchi wala)\b','spicy'),
+        (r'\b(\d[\d,]*)\s*(?:rupaye|rupees|rs\.?|₹)?\s*(?:ke\s+)?(?:andar|se kam|tak|mein)\b',r'under \1'),
+        (r'\b(\d+)\s*(?:minute|min|minutes)\s*(?:ke\s+)?(?:andar|mein|me|tak)\b',r'\1 minutes'),
+        (r'\b(?:shakahari|shakahaari)\b','vegetarian'),
+        (r'\b(?:do kar do|do karna|do karo)\b','make it two'),
+        (r'\b(?:teen kar do|teen karo)\b','make it three'),
+        (r'\b(?:char kar do|chaar karo)\b','make it four'),
+        (r'\b(?:mera order track karo|order kahan hai|order kaha hai)\b','track my order'),
+        (r'\b(?:mera order cancel karo|order cancel karo)\b','cancel my order'),
+        (r'\b(?:cart dikhao|cart dekho)\b','show cart'),
+        (r'\b(?:sabse paas|nazdeek wala)\b','closest restaurant'),
+        (r'\b(?:nashta|nasta)\b','breakfast'),
+        (r'\b(?:khana|khaana)\b','meal'),
+        (r'\b(?:mujhe|kuch|chahiye|mera|meri|main|hai|wala|waala)\b',' '),
+    ]:t=re.sub(pattern,replacement,t)
+    return re.sub(r'\s+',' ',t).strip()
 def words(text):
     text=text.lower().strip()
     text=re.sub(r'\bbiryanis\b','biryani',text)
@@ -76,7 +108,7 @@ async def llm_plan(text,parsed,context):
     except Exception:return parsed,0,False
 async def run(uid,token,text,emit):
     async with LOCKS[uid]:
-        state=STATES[uid]; t=words(text); p=c.profile(uid)
+        state=STATES[uid]; original=text; text=normalize_hinglish(text); t=words(text); p=c.profile(uid); hindi=bool(HINGLISH.search(original))
         async with streamablehttp_client(os.getenv('INTERNAL_MCP_URL','http://127.0.0.1:8000/mcp'),headers={'Authorization':'Bearer '+token},httpx_client_factory=lambda **kw:httpx.AsyncClient(**kw,trust_env=False)) as (read,write,_):
             async with ClientSession(read,write) as session:
                 await session.initialize()
@@ -92,6 +124,9 @@ async def run(uid,token,text,emit):
                     await emit({'type':'tool','name':name,'status':'done','summary':('Found '+str(len(result['restaurants']))+' restaurants' if 'restaurants' in result else 'Done')})
                     return result
                 async def reply(message,kind='message',**kw):
+                    if hindi:
+                        hints={'preview':'Order karne ke liye haan boliye.','extra_confirmation':'Ek baar aur haan boliye.','ordered':'Aapka order place ho gaya!','clarify':'Thoda aur batayiye.','no_match':'Is budget aur preference mein matching dish nahi mili.','discovery':'Yeh options hain. Abhi cart mein kuch add nahi hua.','refused':'Yeh aapki restriction ke khilaaf hai.'}
+                        if kind in hints:message=hints[kind]+'\n'+message
                     cart=await call('view_cart')
                     await emit({'type':'cart','cart':cart})
                     await emit({'type':'result','text':message,'kind':kind,**kw})
@@ -118,6 +153,8 @@ async def run(uid,token,text,emit):
                         state.pop('pending',None);state['order']=order['order_id']
                         return await reply(f"Order {order['order_id']} placed! I'll keep you updated.",'ordered',order=order)
                     state.pop('pending',None);state['extra']=False
+                    if hindi and re.search(r'\b(?:nahi|nahin|mat)\b',t):
+                        return await reply('Please clarify the restriction or action before I change anything.','clarify')
                     if re.search(r'\b(track|where is|status)\b',t):
                         order=await call('track_order')
                         return await reply(f"Your order is {order['status'].replace('_',' ').lower()}.",'tracking',order=order)
@@ -132,6 +169,33 @@ async def run(uid,token,text,emit):
                     if t in ('cart','view cart','show cart'):return await reply('Here is your cart.')
                     if t in ('review my cart','review cart','preview order','checkout'):return await preview()
                     if t in ('no','no thanks','not now'):return await reply('No order placed. Your cart is still here.')
+                    if re.search(r'\b(?:my usual|usual order|order history|past orders|what should i eat now|recommend for now|time of day|recommend for me)\b',t):
+                        f=parse(t); exclusions=sorted(set(state.get('allergens',[]))|set(f.get('allergens',[])))
+                        priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                        diet=max(state.get('diet','nonveg'),f.get('diet','nonveg'),key=priority.get)
+                        state['allergens']=exclusions
+                        if diet!='nonveg':state['diet']=diet
+                        args={'max_price':f.get('budget',p.budget),'diet':diet,'allergens':exclusions}
+                        args.update({k:f[k] for k in ('max_eta','min_spice','max_spice','cuisine') if k in f})
+                        if 'budget' in f or 'max_eta' in f:state['suggestion_limits']={k:f[k] for k in ('budget','max_eta') if k in f}
+                        usual=re.search(r'\b(?:my usual|usual order|order history|past orders)\b',t)
+                        picks=[]
+                        if usual:
+                            for did in extras.usual(uid)[:5]:
+                                result=await call('search_restaurants',query=did,limit=1,**args)
+                                for r in result['restaurants']:
+                                    picks.extend({'dish':d,'restaurant':r['name']} for d in r['dishes'] if d['id']==did and (not f.get('restaurant') or f['restaurant'].lower() in r['name'].lower()) and (not f.get('query') or f['query'].lower() in d['name'].lower()))
+                                if len(picks)>=3:break
+                            label='Your frequently ordered, currently compatible picks'
+                        else:
+                            period,terms=extras.meal_period()
+                            result=await call('search_restaurants',limit=30,**args)
+                            matches=[{'dish':d,'restaurant':r['name']} for r in result['restaurants'] for d in r['dishes']]
+                            matches=[m for m in matches if any(term in m['dish']['name'].lower() for term in terms)]
+                            picks=sorted(matches,key=lambda m:(-m['dish']['rating'],m['dish']['price'],m['dish']['eta_minutes']))[:3]
+                            label='Recommendations for '+period+' (India time)'
+                        if not picks:return await reply('No matching '+('past orders' if usual else 'time-based picks')+' within your current restrictions. Try ordinary recommendations.','no_match')
+                        return await reply(label+'. Nothing added to your cart.\n'+'\n'.join(f"{m['dish']['name']} · {m['restaurant']} · ₹{m['dish']['price']}" for m in picks),'discovery',picks=picks)
                     if 'make it' in t or 'swap' in t or 'remove' in t:
                         if not cart['items']:return await reply('Which dish would you like to order first?','clarify')
                         if len(cart['items'])>1 and ('make it' in t or 'swap' in t or 'remove' in t):return await reply('Which cart item should I change? Please review your cart and select the item.','clarify')
@@ -161,6 +225,8 @@ async def run(uid,token,text,emit):
                     # Card labels are display metadata, not extra cuisine/dish filters.
                     # E.g. "Biryani Express" may actually serve Desserts.
                     f=parse(t.split(' (',1)[0] if selected else t)
+                    if selected:
+                        for k,v in state.pop('suggestion_limits',{}).items():f.setdefault(k,v)
                     discovery=not re.search(r'\b(order|add|swap|get me|buy)\b',t) and bool(re.search(r'\b(closest|nearest|top[- ]rated|highest[- ]rated|best sellers?|bestsellers?|popular dishes|recommend)\b',t))
                     f,cost,used=(f,0,False) if selected or discovery else await llm_plan(text,f,state)
                     prior=state.get('constraints',{})
