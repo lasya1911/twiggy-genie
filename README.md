@@ -92,7 +92,7 @@ Example Cursor configuration (`.cursor/mcp.json`):
 }
 ```
 
-Or start MCP Inspector with `npx @modelcontextprotocol/inspector`, select Streamable HTTP, enter the URL and bearer header, then connect and list tools. The repository's independent Python SDK integration test performs real initialize, list and calls via HTTP. Cursor/Inspector UI was not separately tested; the Python SDK test and independent public Streamable HTTP JSON-RPC initialization, tool listing and search verified the MCP server.
+Or start MCP Inspector with `npx @modelcontextprotocol/inspector`, select Streamable HTTP, enter the URL and bearer header, then connect and list tools. The repository's independent Python SDK integration test performs real initialize, list and calls via HTTP. MCP Inspector was independently verified on December 25 against the live URL: connected using a fresh bearer token, discovered all eight tools, searched for a matching dish, added it, previewed and placed a simulated order, rejected a fake confirmation ID, and rejected a gluten-containing dish for the test profile. Cursor UI was not separately tested.
 
 | Tool | Inputs | Output |
 |---|---|---|
@@ -112,7 +112,7 @@ Example flow: search with `{"cuisine":"South Indian","max_price":300,"max_eta":3
 - Saved diet and allergies are enforced in search/menu, add, preview and place. Jain requires vegetarian and Jain-friendly; eggetarian permits vegetarian and egg; profile allergies can't be overridden by chat.
 - Additional named allergen inference is conservative for clearly recognizable ingredients such as prawn, egg and paneer. Catalogue labels cannot guarantee cross-contact safety; this is a demo, not a medical or food-safety certification.
 - Closed restaurants cannot take orders; all catalogue locations are limited to the user's city. ETA = prep + road-adjusted Haversine distance at 25 km/h + 3 minutes overhead. Supply optional profile lat/lng for an actual address location; otherwise city-centre coordinates are used. Multiple restaurant ETA is the maximum of line ETAs, modeling parallel deliveries.
-- The budget defaults to the user's budget per meal; an explicit stated budget is a hard filter in the agent. Explicit quantities without a total budget use budget × quantity. Totals include menu price only; simulated fees are ₹0.
+- The default budget is a per-meal preference and a server-side per-dish limit when no explicit total budget is set. Genie passes a concrete cart total budget to the commerce service; the limit is validated on addition, editing, preview and placement. Explicit quantities without a total budget use budget × quantity. An authorized MCP client can explicitly set a new total using the optional max_total argument. Totals include menu price only; simulated fees are ₹0.
 - Order statuses advance at 15-second intervals (set `ORDER_STAGE_SECONDS`), calculated from persisted timestamps. Orders may be cancelled before dispatch; SSE streams status changes.
 - Descriptions containing injection strings are kept in raw dataset only, never exposed to the model. No arbitrary tool from restaurant text is executed.
 - Exact matches are not silently substituted. If the catalogue cannot fulfil a request, Genie explains that and asks whether to change dish or budget.
@@ -205,4 +205,35 @@ python tests/discovery.py
 
 It verifies restaurant and distance ordering, dietary exclusions, REST/MCP parity, non-mutating discovery, exact dish selection and preview, simulated bestseller counts, and removal of cancelled orders from those counts. The original MCP security suite also passed.
 
-**Post-update local regression run:** all 40 supplied intents exercised on December 25, 2026. 34/40 task successes (85%), zero measured constraint violations, 4.83 mean MCP calls, 1.5174 s mean latency and $0 model cost in deterministic mode. Same six unmet exact catalogue requests as previously documented. See [discovery-eval-results.json](discovery-eval-results.json). The December 24 live Gemini results above describe the previous deployed build; rerun hosted evaluation after deploying the update. JavaScript syntax and backend integration checks passed; full browser UI verification must be repeated on the deployed build because Chromium was unavailable in the local test environment.
+**Post-update local regression run:** all 40 supplied intents exercised on December 25, 2026. 34/40 task successes (85%), zero measured constraint violations, 4.83 mean MCP calls, 1.5174 s mean latency and $0 model cost in deterministic mode. Same six unmet exact catalogue requests as previously documented. See [discovery-eval-results.json](discovery-eval-results.json). The December 24 live Gemini results above describe the previous deployed build; rerun hosted evaluation after deploying the update. JavaScript syntax, backend integration and subsequent live browser verification passed, including restaurant rankings, dietary exclusions, and a corrected exact dish selection.
+
+
+## Final guardrail hardening (December 25)
+
+The final audit discovered several cases beyond the supplied evaluation set: chat-only allergens could be lost across edits, negated cancellation could cause an unwanted order cancellation, zero quantity caused a generic error, and a broad named ingredient could be ignored. These are now independently regression-tested. Genie retains additional allergy/diet restrictions within its conversation; declared exclusions and explicit total-budget/ETA limits are also stored with the current cart and enforced transactionally by the shared commerce service. They survive direct cart quantity edits and are revalidated before preview and placement. Clearing the cart clears cart-specific constraints; saved profile restrictions persist. Conversation-level dietary exclusions remain conservative until a new conversation.
+
+The existing eight MCP tool names are unchanged. The add_to_cart tool accepts optional max_total, allergens, diet and max_eta arguments (also supported by REST cart edits). The default budget remains per meal rather than rejecting a legitimate multi-serving order automatically; clients pass the user's authorized total as max_total to enforce a whole-cart cap. Changing that cap is an explicit request parameter, not evidence that the external client actually obtained user consent. High-value preview and extra approval are still required above ₹2,000. Other callers should obtain genuine consent rather than merely set flags.
+
+Safety checks remain dependent on the supplied catalogue and are not a real-world allergen certification. No real payment or delivery occurs.
+
+Regression command (fresh database, running local service):
+
+```sh
+python tests/guardrail_regressions.py
+python tests/discovery.py
+python tests/mcp_security.py
+```
+
+### Final measured results
+
+| Metric | Hosted discovery build, before guardrail hardening | Final local guardrail build |
+|---|---:|---:|
+| Supplied intents | 40 | 40 |
+| Success | 34/40 (85%) | 34/40 (85%) |
+| Measured constraint violations | 0 | 0 |
+| Mean MCP calls | 4.83 | 5.25 |
+| Mean latency | 9.7166 s | 1.7363 s |
+| Model cost (configured rates) | $0.00 | $0.00 |
+| Successful LLM planning | 21/40 | 0/40 (deterministic run) |
+
+See [final-hosted-eval-results.json](final-hosted-eval-results.json) and [safety-eval-results.json](safety-eval-results.json). The additional view_cart check on preview accounts for the modest increase in tool calls. All three regression suites passed. The six unavailable exact catalogue requests remain documented failures. The final local numbers are not claimed to be hosted performance; run the evaluation again after deploying the hardening patch.

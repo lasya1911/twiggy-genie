@@ -18,9 +18,9 @@ def get_menu(restaurant_id:str)->c.MenuResult:
     """Menu filtered by the user's stored diet and allergens."""
     return c.menu(actor.get(),restaurant_id)
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False))
-def add_to_cart(dish_id:str,quantity:Annotated[int,Field(ge=0,le=99)]=1,action:Literal['add','set','remove','replace']='add',replace_dish_id:str|None=None)->c.Cart:
-    """Add or set quantity, remove, or atomically replace a dish. Restrictions always enforced."""
-    return c.add(actor.get(),dish_id,quantity,action,replace_dish_id)
+def add_to_cart(dish_id:str,quantity:Annotated[int,Field(ge=0,le=99)]=1,action:Literal['add','set','remove','replace']='add',replace_dish_id:str|None=None,max_total:Annotated[int,Field(ge=1,le=10000000)]|None=None,allergens:list[str]|None=None,diet:c.Diet|None=None,max_eta:Nonneg|None=None)->c.Cart:
+    """Add or set quantity, remove, or atomically replace a dish. Saved and cart-specific restrictions always enforced. Optional max_total is the user-authorized total budget for the entire cart and persists until it is emptied or explicitly updated. Additional allergens and diet persist for the cart; max_eta is a cart delivery limit."""
+    return c.add(actor.get(),dish_id,quantity,action,replace_dish_id,max_total,allergens,diet,max_eta)
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def view_cart()->c.Cart:
     """Show the current authenticated user's cart."""

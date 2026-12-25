@@ -46,6 +46,7 @@ def restaurants(cuisine:str|None=None,query:str|None=None,diet:c.Diet|None=None,
 def menu(restaurant_id:str,a=Depends(auth)):return c.menu(a[0],restaurant_id)
 class CartEdit(BaseModel):
     dish_id:str;quantity:int=Field(default=1,ge=0,le=99);action:Literal['add','set','remove','replace']='add';replace_dish_id:str|None=None
+    max_total:int|None=Field(default=None,ge=1,le=10000000);allergens:list[str]|None=None;diet:c.Diet|None=None;max_eta:int|None=Field(default=None,ge=0)
 @app.get('/api/cart',response_model=c.Cart)
 def cart(a=Depends(auth)):return c.view(a[0])
 @app.post('/api/cart',response_model=c.Cart)

@@ -48,10 +48,12 @@ def db():
 def init():
     with db() as c:
         c.executescript("""PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,token TEXT UNIQUE,profile TEXT,cart TEXT DEFAULT '{}',revision INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,token TEXT UNIQUE,profile TEXT,cart TEXT DEFAULT '{}',revision INTEGER DEFAULT 0,cart_rules TEXT DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id TEXT,revision INTEGER,expires REAL,used INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,cart TEXT,address TEXT,placed REAL,cancelled INTEGER DEFAULT 0);
         CREATE INDEX IF NOT EXISTS orders_owner ON orders(user_id);""")
+        if 'cart_rules' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
+            c.execute("ALTER TABLE users ADD COLUMN cart_rules TEXT DEFAULT '{}'")
 def password_hash(p,salt=None):
     salt=salt or secrets.token_hex(16)
     return salt+':'+hashlib.scrypt(p.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
@@ -85,7 +87,7 @@ def update_profile(uid,p):
         c.execute('BEGIN IMMEDIATE')
         row,_=user(c,uid)
         kept={k:v for k,v in json.loads(row['cart']).items() if compatible(DISHES[k],p) and RESTAURANTS[DISHES[k]['restaurant_id']]['city']==p.city}
-        c.execute('UPDATE users SET profile=?,cart=?,revision=revision+1 WHERE id=?',(p.model_dump_json(),json.dumps(kept),uid))
+        c.execute('UPDATE users SET profile=?,cart=?,cart_rules=?,revision=revision+1 WHERE id=?',(p.model_dump_json(),json.dumps(kept),row['cart_rules'] if kept else '{}',uid))
     return p
 def norm(x):
     x=x.lower().strip().replace(' ','_').replace('-','_')
@@ -131,7 +133,8 @@ def restaurant(r,ds,p):
 def search(uid,cuisine=None,query=None,city=None,diet=None,veg=None,max_price=None,min_rating=None,max_eta=None,max_spice=None,min_spice=None,allergens=None,limit=30,sort_by:SortBy="rating"):
     p=profile(uid)
     if city and city.lower()!=p.city.lower():return SearchResult(restaurants=[])
-    if veg is True: diet='veg'
+    if veg is True and diet!='jain': diet='veg'
+    if max_price is None:max_price=p.budget
     rs=[]; sales=simulated_sales() if sort_by=='bestsellers' else {}
     for r in RESTAURANTS.values():
         if not r['is_open'] or r['city']!=p.city or (cuisine and cuisine.lower() not in r['cuisine'].lower()) or (min_rating is not None and r['rating']<min_rating):continue
@@ -167,24 +170,45 @@ def makecart(row,p):
     return Cart(items=lines,total=sum(l.subtotal for l in lines),eta_minutes=max((l.dish.eta_minutes for l in lines),default=0),revision=row['revision'])
 def view(uid):
     with db() as c:return makecart(*user(c,uid))
-def add(uid,dish_id,quantity=1,action='add',replace_dish_id=None):
+def enforce_cart_rules(cart,p,rules):
+    total=sum(DISHES[k]['price']*q for k,q in cart.items())
+    cap=rules.get('max_total')
+    if cap is not None and total>cap:
+        raise DomainError(f'Cart exceeds the explicit ₹{cap:,} budget. Confirm a new budget or reduce items.')
+    for did in cart:
+        d=DISHES[did];check(d,p)
+        if cap is None and d['price']>p.budget:
+            raise DomainError('Dish exceeds the default per-meal budget. Supply an explicit total budget to override.')
+        if not compatible(d,p,rules.get('allergens',[]),rules.get('diet')):
+            raise DomainError('Dish conflicts with a dietary restriction or allergen declared for this cart.')
+        if rules.get('max_eta') is not None and eta(d,p)>rules['max_eta']:
+            raise DomainError('Dish exceeds the delivery ETA limit declared for this cart.')
+def add(uid,dish_id,quantity=1,action='add',replace_dish_id=None,max_total=None,allergens=None,diet=None,max_eta=None):
     if quantity<0 or quantity>99:raise DomainError('Quantity must be between 0 and 99.')
     with db() as c:
-        c.execute('BEGIN IMMEDIATE');row,p=user(c,uid);cart=json.loads(row['cart'])
+        c.execute('BEGIN IMMEDIATE');row,p=user(c,uid);cart=json.loads(row['cart']);rules=json.loads(row['cart_rules'] or '{}')
         if action=='remove' or quantity==0:cart.pop(dish_id,None)
         else:
             check(DISHES.get(dish_id),p)
+            # A declared cart exclusion can only become stricter until the cart is emptied.
+            if allergens:rules['allergens']=sorted(set(rules.get('allergens',[]))|{norm(x) for x in allergens})
+            if diet:
+                priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                old=rules.get('diet','nonveg');rules['diet']=max(old,diet,key=priority.get)
+            if max_total is not None:rules['max_total']=max_total
+            if max_eta is not None:rules['max_eta']=max_eta
             if action=='replace':
                 if not replace_dish_id or replace_dish_id not in cart:raise DomainError('Choose an existing item to replace.')
                 cart.pop(replace_dish_id)
             cart[dish_id]=cart.get(dish_id,0)+quantity if action=='add' else quantity
             if cart[dish_id]>99:raise DomainError('Maximum 99 per dish.')
-        c.execute('UPDATE users SET cart=?,revision=revision+1 WHERE id=?',(json.dumps(cart),uid))
+            enforce_cart_rules(cart,p,rules)
+        c.execute('UPDATE users SET cart=?,cart_rules=?,revision=revision+1 WHERE id=?',(json.dumps(cart),json.dumps(rules if cart else {}),uid))
         return makecart(*user(c,uid))
 def validated_cart(row,p):
     cart=makecart(row,p)
     if not cart.items:raise DomainError('Cart is empty.')
-    for l in cart.items:check(DISHES[l.dish.id],p)
+    enforce_cart_rules(json.loads(row['cart']),p,json.loads(row['cart_rules'] or '{}'))
     return cart
 def preview(uid):
     with db() as c:
@@ -209,7 +233,7 @@ def place(uid,confirmation_id,high_value_confirmed=False):
         oid='T'+secrets.token_hex(8).upper()
         c.execute('INSERT INTO orders(id,user_id,cart,address,placed) VALUES(?,?,?,?,?)',(oid,uid,cart.model_dump_json(),p.address,time.time()))
         c.execute('UPDATE confirmations SET used=1 WHERE id=?',(confirmation_id,))
-        c.execute("UPDATE users SET cart='{}',revision=revision+1 WHERE id=?",(uid,))
+        c.execute("UPDATE users SET cart='{}',cart_rules='{}',revision=revision+1 WHERE id=?",(uid,))
         return order_obj(c.execute('SELECT * FROM orders WHERE id=?',(oid,)).fetchone())
 def track(uid,order_id=None):
     with db() as c:
@@ -221,6 +245,7 @@ def cancel(uid,order_id):
         c.execute('BEGIN IMMEDIATE')
         o=c.execute('SELECT * FROM orders WHERE user_id=? AND id=?',(uid,order_id)).fetchone()
         if not o:raise DomainError('Order not found.')
+        if o['cancelled']:return order_obj(o)
         if order_obj(o).status in ('OUT_FOR_DELIVERY','DELIVERED'):raise DomainError('Order is too far along to cancel.')
         c.execute('UPDATE orders SET cancelled=? WHERE id=?',(time.time(),order_id))
         return order_obj(c.execute('SELECT * FROM orders WHERE id=?',(order_id,)).fetchone())

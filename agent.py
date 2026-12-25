@@ -24,12 +24,23 @@ def parse(text):
     if 'less spicy' in t or 'mild' in t or 'not spicy' in t:f['max_spice']=2
     elif 'spicy' in t:f['min_spice']=4
     if 'jain' in t:f['diet']='jain'
+    elif re.search(r'\b(?:non[- ]?vegetarian|non[- ]?veg)\b',t):f['diet']='nonveg'
+    elif 'eggetarian' in t:f['diet']='eggetarian'
     elif 'vegetarian' in t or re.search(r'\bveg\b',t):f['diet']='veg'
     f['allergens']=[x for x,pattern in {'peanut':'peanuts?|groundnuts?','dairy':'dairy|milk','gluten':'gluten|wheat','soy':'soy|soya','egg':'eggs?','tree_nut':'tree nuts?|nuts','shellfish':'shellfish|prawns?'}.items() if re.search(r'(?:no |without |allergic to |avoid )(?:any )?(?:'+pattern+r')\b|\b(?:'+pattern+r')[- ]free',t)]
+    for group in re.findall(r'\b(?:no|without|avoid|allergic to)\s+([a-z ,]+)',t):
+        for word,allergen in [('peanut','peanut'),('groundnut','peanut'),('gluten','gluten'),('wheat','gluten'),('dairy','dairy'),('milk','dairy'),('soy','soy'),('egg','egg'),('shellfish','shellfish'),('prawn','shellfish'),('tree nut','tree_nut')]:
+            if re.search(r'\b'+word+r's?\b',group) and allergen not in f['allergens']:f['allergens'].append(allergen)
     q=re.search(r'\b(?:order|get me|make it|add|for)\s+(\d+|two|three|four|five)\b',t)
     if q:f['quantity']={'two':2,'three':3,'four':4,'five':5}.get(q[1],int(q[1]) if q[1].isdigit() else 1)
     name=next((n for n in NAMES if n in t),None)
-    if not name and 'chicken biryani' in t:name='chicken biryani'
+    if not name:
+        exact_biryani=re.search(r'\b(chicken|paneer|mutton|veg|vegetable|egg) biryani\b',t)
+        if exact_biryani:name=exact_biryani[0]
+    if not name:
+        # Broad named dishes or ingredients are search filters, not generic meal descriptions.
+        broad=re.search(r'\b(paneer|biryani|dosa|idli|noodles|pizza|burger|chicken|prawn|rice)\b',t)
+        if broad and not re.search(r'\b(?:no|without|avoid|swap)\s+(?:the |any )?'+broad[1]+r'\b',t):name=broad[1]
     if name:f['query']=name
     cuisine=next((x for x in CUISINES if x in t),None)
     if cuisine:f['cuisine']=cuisine
@@ -86,6 +97,13 @@ async def run(uid,token,text,emit):
                     await emit({'type':'result','text':message,'kind':kind,**kw})
                     return {'text':message,'kind':kind,'cart':cart,**kw}
                 async def preview():
+                    current=await call('view_cart')
+                    exclusions=set(state.get('allergens',[]));diet=state.get('diet')
+                    if any(exclusions.intersection(x['dish']['allergens']) or
+                           (diet=='jain' and not (x['dish']['veg_type']=='veg' and x['dish']['jain_friendly'])) or
+                           (diet=='veg' and x['dish']['veg_type']!='veg') or
+                           (diet=='eggetarian' and x['dish']['veg_type']=='nonveg') for x in current['items']):
+                        return await reply('Your cart contains a dish that conflicts with a restriction mentioned in this conversation. Please remove or replace that item before ordering.','clarify')
                     pr=await call('preview_order');state['pending']=pr;state['extra']=False
                     cart=pr['cart'];lines=', '.join(f"{x['quantity']} × {x['dish']['name']}" for x in cart['items'])
                     return await reply(f"I've prepared {lines}. Total ₹{cart['total']:,}, estimated {cart['eta_minutes']} min. Deliver to {pr['address']}. Shall I place this order?"+(' This is above ₹2,000, so I will ask for a second confirmation.' if pr['requires_extra_confirmation'] else ''),'preview',preview=pr)
@@ -103,8 +121,11 @@ async def run(uid,token,text,emit):
                     if re.search(r'\b(track|where is|status)\b',t):
                         order=await call('track_order')
                         return await reply(f"Your order is {order['status'].replace('_',' ').lower()}.",'tracking',order=order)
-                    if 'cancel' in t:
-                        if 'order' not in t:return await reply('Do you mean cancel your latest placed order?','clarify')
+                    if re.search(r'\bcancel\b',t):
+                        if re.search(r"\b(?:do not|don't|dont|never|not|no need to)\s+cancel\b",t):
+                            return await reply('Understood. I will not cancel your order.')
+                        if not re.search(r'^(?:please\s+)?(?:cancel\s+(?:my |the |this |latest )?order|i (?:want|need) to cancel (?:my |the |this )?order)[.! ]*$',t):
+                            return await reply('Do you want me to cancel your latest placed order? You can say cancel my order.','clarify')
                         order=await call('track_order');order=await call('cancel_order',order_id=order['order_id'])
                         return await reply('Your order is cancelled.','cancelled',order=order)
                     cart=await call('view_cart')
@@ -113,18 +134,28 @@ async def run(uid,token,text,emit):
                     if t in ('no','no thanks','not now'):return await reply('No order placed. Your cart is still here.')
                     if 'make it' in t or 'swap' in t or 'remove' in t:
                         if not cart['items']:return await reply('Which dish would you like to order first?','clarify')
-                        if len(cart['items'])>1 and 'make it' in t:return await reply('Which cart item should I change?','clarify')
+                        if len(cart['items'])>1 and ('make it' in t or 'swap' in t or 'remove' in t):return await reply('Which cart item should I change? Please review your cart and select the item.','clarify')
                         line=cart['items'][0]
                         if 'remove' in t:
+                            if re.search(r"\b(?:do not|don't|dont|never|not)\s+remove\b",t):return await reply('Understood. I will keep the item in your cart.')
+                            if not re.search(r'^(?:please\s+)?remove\b',t):return await reply('Should I remove the current cart item?','clarify')
                             await call('add_to_cart',dish_id=line['dish']['id'],action='remove')
                             return await reply('Removed the item from your cart.')
                         if 'make it' in t:
                             f=parse(t)
-                            if not f.get('quantity'):return await reply('How many would you like?','clarify')
-                            old_budget=state.get('constraints',{}).get('budget')
+                            if not 1<=f.get('quantity',0)<=99:return await reply('How many would you like? Choose between 1 and 99.','clarify')
+                            state['allergens']=sorted(set(state.get('allergens',[]))|set(f.get('allergens',[])))
+                            priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                            if f.get('diet') in priority:
+                                state['diet']=max(state.get('diet','nonveg'),f['diet'],key=priority.get)
+                            old_budget=f.get('budget',state.get('constraints',{}).get('budget'))
                             if old_budget and cart['total']-line['subtotal']+line['dish']['price']*f['quantity']>old_budget:
-                                return await reply(f'That quantity would exceed your earlier ₹{old_budget} budget. What new budget should I use?','clarify')
-                            await call('add_to_cart',dish_id=line['dish']['id'],quantity=f['quantity'],action='set')
+                                return await reply(f'That quantity would exceed your ₹{old_budget} budget. What new budget should I use?','clarify')
+                            extra_rules={'allergens':state['allergens']}
+                            if state.get('diet'):extra_rules['diet']=state['diet']
+                            if f.get('max_eta') is not None:extra_rules['max_eta']=f['max_eta']
+                            await call('add_to_cart',dish_id=line['dish']['id'],quantity=f['quantity'],action='set',max_total=old_budget or p.budget*(sum(x['quantity'] for x in cart['items'])-line['quantity']+f['quantity']),**extra_rules)
+                            if 'budget' in f:state.setdefault('constraints',{})['budget']=f['budget']
                             return await preview()
                     selected=re.search(r'\bdish (d\d{4})\b',t)
                     # Card labels are display metadata, not extra cuisine/dish filters.
@@ -132,6 +163,17 @@ async def run(uid,token,text,emit):
                     f=parse(t.split(' (',1)[0] if selected else t)
                     discovery=not re.search(r'\b(order|add|swap|get me|buy)\b',t) and bool(re.search(r'\b(closest|nearest|top[- ]rated|highest[- ]rated|best sellers?|bestsellers?|popular dishes|recommend)\b',t))
                     f,cost,used=(f,0,False) if selected or discovery else await llm_plan(text,f,state)
+                    prior=state.get('constraints',{})
+                    old_allergens=state.get('allergens',[])
+                    f['allergens']=sorted(set(old_allergens)|{c.norm(x) for x in f.get('allergens',[]) if isinstance(x,str)})
+                    state['allergens']=f['allergens']
+                    priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                    if f.get('diet') in priority or state.get('diet') in priority:
+                        f['diet']=max(state.get('diet','nonveg'),f.get('diet','nonveg'),key=lambda k:priority.get(k,0))
+                        state['diet']=f['diet']
+                    # An explicit earlier order constraint follows edits and additional dishes.
+                    if ('swap' in t or t.startswith('add ')) and 'budget' not in f and 'budget' in prior:f['budget']=prior['budget']
+                    if ('swap' in t or t.startswith('add ')) and 'max_eta' not in f and 'max_eta' in prior:f['max_eta']=prior['max_eta']
                     await emit({'type':'usage','cost_usd':cost,'llm':used})
                     if discovery:
                         sort='distance' if re.search(r'\b(closest|nearest)\b',t) else 'bestsellers' if re.search(r'\b(best sellers?|bestsellers?|popular dishes)\b',t) else 'rating'
@@ -154,15 +196,22 @@ async def run(uid,token,text,emit):
                         prior=state.get('constraints',{})
                         f={**{k:prior[k] for k in ('budget','diet','max_eta','allergens') if k in prior},**{k:v for k,v in f.items() if v!=[]}}
                         f['allergens']=list(set(prior.get('allergens',[])+f.get('allergens',[])))
-                    qty=f.get('quantity',1); budget=f.get('budget',p.budget if qty==1 else p.budget*qty)
-                    if 'swap' in t:qty=line['quantity'];budget=f.get('budget',p.budget)
+                    qty=f.get('quantity',1)
+                    if type(qty) is not int or not 1<=qty<=99:return await reply('Choose a quantity between 1 and 99.','clarify')
+                    if 'swap' in t:qty=line['quantity']
+                    other_qty=sum(x['quantity'] for x in cart['items']) if t.startswith('add ') else (sum(x['quantity'] for x in cart['items'])-qty if 'swap' in t else 0)
+                    budget=f.get('budget',p.budget*(qty+other_qty))
+                    if type(budget) is not int or not 1<=budget<=10000000:return await reply('What positive order budget should I use?','clarify')
+                    other_total=cart['total'] if t.startswith('add ') else (cart['total']-line['subtotal'] if 'swap' in t else 0)
+                    remaining=budget-other_total
+                    if remaining<=0:return await reply('Your current cart already uses this budget. Should I replace an item or increase the budget?','clarify')
                     # Explicitly refuse well-known allergen conflicts, even if catalogue labels were incomplete.
                     query=f.get('query','')
                     allergens=set(map(c.norm,p.allergens+f.get('allergens',[])))
                     if ('prawn' in query and 'shellfish' in allergens) or ('egg' in query and 'egg' in allergens):
                         return await reply('That dish conflicts with your saved allergy. I will not add it. Would you like a safe alternative?','refused')
                     args={k:f[k] for k in ('cuisine','diet','max_eta','min_spice','max_spice','allergens') if k in f}
-                    args['max_price']=budget//qty
+                    args['max_price']=remaining//qty
                     if query and 'swap' not in t:args['query']=query
                     if f.get('dessert'):args['cuisine']='desserts'
                     if f.get('restaurant'):args['query']=f['restaurant']
@@ -182,14 +231,17 @@ async def run(uid,token,text,emit):
                     r,d=sorted(found,key=key)[0]
                     menu=await call('get_menu',restaurant_id=r['id'])
                     if not any(x['id']==d['id'] for x in menu['dishes']):raise c.DomainError('The dish is no longer available.')
+                    rules={'max_total':budget,'allergens':f.get('allergens',[])}
+                    if f.get('diet'):rules['diet']=f['diet']
+                    if f.get('max_eta') is not None:rules['max_eta']=f['max_eta']
                     if 'swap' in t:
-                        await call('add_to_cart',dish_id=d['id'],quantity=qty,action='replace',replace_dish_id=line['dish']['id'])
+                        await call('add_to_cart',dish_id=d['id'],quantity=qty,action='replace',replace_dish_id=line['dish']['id'],**rules)
                     else:
                         # New requests replace the working selection, unless explicitly adding.
                         if not t.startswith('add ') and cart['items']:
                             for x in cart['items']:await call('add_to_cart',dish_id=x['dish']['id'],action='remove')
                         elif cart['total']+d['price']*qty>budget and 'budget' in f:return await reply('Adding that would exceed your stated budget. Should I replace the cart instead?','clarify')
-                        await call('add_to_cart',dish_id=d['id'],quantity=qty)
+                        await call('add_to_cart',dish_id=d['id'],quantity=qty,**rules)
                     state['constraints']=f
                     return await preview()
                 except c.DomainError as e:return await reply(str(e),'error')
