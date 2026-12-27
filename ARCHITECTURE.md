@@ -14,7 +14,7 @@ flowchart TD
     B -->|Profile, cart and tracking API| R[FastAPI REST routes]
     M --> C[Commerce domain and validation]
     R --> C
-    C --> D[(SQLite)]
+    C --> D[(SQLite or PostgreSQL)]
     C --> J[Seeded JSON catalogue]
     C --> S[Time-based order simulator]
     S -->|Status through REST SSE| B
@@ -31,7 +31,7 @@ flowchart TD
 
 ## Data and identity
 
-SQLite stores users (email, password hash, token digest, profile JSON, cart JSON and cart revision), confirmations (ID, user ID, cart revision, expiry and used marker) and orders (ID, user ID, cart snapshot, address, placement time and cancellation state). Catalogue records are loaded into memory at startup, retaining seed IDs. Every cart and order lookup is scoped to the authenticated user. The server derives the identity from the bearer, never from model-controlled arguments.
+The selected database stores users (email, password hash, token digest, profile JSON, cart JSON, cart revision and latest successful login timestamp), confirmations (ID, user ID, cart revision, expiry and used marker) and orders (ID, user ID, cart snapshot, address, placement time and cancellation state). Catalogue records are loaded into memory at startup, retaining seed IDs. Every cart and order lookup is scoped to the authenticated user. The server derives the identity from the bearer, never from model-controlled arguments.
 
 Passwords use salted scrypt. Bearer tokens are random, and only their SHA-256 digests are stored; login rotates the token. The eval-token route creates a fresh user and is enabled for the challenge. Deployment secrets are supplied as environment variables. For production, disable anonymous eval-token creation, introduce rate limits and hardened sessions, and use durable shared storage.
 
@@ -64,7 +64,7 @@ sequenceDiagram
     G-->>U: Order ID and status
 ```
 
-A preview generates a random, five-minute confirmation ID associated with the user and cart revision. Creating another preview invalidates older confirmations. Any cart revision change invalidates a prior preview. Placement runs in a SQLite write transaction: verify ownership, expiry, unconsumed state and matching revision; revalidate the cart; require the high-value flag above ₹2,000; create the order, consume the confirmation and clear the cart. Missing, forged, cross-user, expired, stale or replayed confirmations cannot place an order.
+A preview generates a random, five-minute confirmation ID associated with the user and cart revision. Creating another preview invalidates older confirmations. Any cart revision change invalidates a prior preview. Placement runs in an isolated write transaction: verify ownership, expiry, unconsumed state and matching revision; revalidate the cart; require the high-value flag above ₹2,000; create the order, consume the confirmation and clear the cart. Missing, forged, cross-user, expired, stale or replayed confirmations cannot place an order.
 
 Genie's deterministic state machine only calls placement after explicit approval of its pending preview; an expensive order requires two separate approval turns. An external bearer-authenticated MCP client must obtain consent before calling placement and truthfully set the extra-approval flag; the server cannot independently observe its UI conversation.
 
@@ -94,7 +94,7 @@ One initial failure: generic meal descriptions such as “light lunch” were ma
 
 Independent Python MCP SDK tests cover authentication, all eight tools, diet/allergen and closed-restaurant rejection, invalid/stale/replayed/expired/cross-user confirmations and expensive orders. Public HTTP MCP initialization, listing and search were also verified. MCP Inspector was independently connected to the live service, discovered all eight tools, ran search/add/preview/place, and rejected invalid confirmation and a dish incompatible with the test profile. Cursor UI has not been separately tested. These measurements do not prove that every possible request or hidden test passes.
 
-Render free-tier storage is ephemeral across restarts or redeployment, and cold starts and model-provider quota can increase latency. For durable production service, use persistent storage or a managed database, move conversation state into shared storage, add monitoring and expand adversarial and multi-turn tests.
+Render free-tier storage is ephemeral across restarts or redeployment, and cold starts and model-provider quota can increase latency. For durable production service, configure the supported managed PostgreSQL storage, move conversation state into shared storage, add monitoring and expand adversarial and multi-turn tests.
 
 ## Deployment
 
@@ -132,13 +132,13 @@ The original MCP-HTTP contract remains exactly eight tools. `extras.py` reads th
 
 Roman-script Hinglish normalization is deterministic and applied before the existing planner. Explicit consent remains a narrow allowlist; unknown negative phrases stop the action. Browser voice input is local UI integration with the browser's SpeechRecognition interface; it fills the message for review, never automatically sends a message or approves a preview. Speech synthesis is opt-in.
 
-Group orders are separate authenticated REST resources with SQLite tables `meal_groups`, `group_members`, `group_items`. The invitation is a random 192-bit capability; membership is required to read or edit. Each edit is transactionally restricted to the caller's line, checked against member and host profiles and merged quantity/budget constraints. Group details use generated labels rather than emails or addresses. Import is an authenticated host-only transaction with an empty-cart precondition, final validation against all members' restrictions, cart revision increment, combined restrictions stored in cart rules, and an imported group state. The host then checks out through the existing MCP confirmation flow. Browser UI polls shared state every four seconds while open. These additions do not change the eight MCP tools or evaluation token contract. SQLite durability remains dependent on deployment storage.
+Group orders are separate authenticated REST resources with database tables `meal_groups`, `group_members`, `group_items`. The invitation is a random 192-bit capability; membership is required to read or edit. Each edit is transactionally restricted to the caller's line, checked against member and host profiles and merged quantity/budget constraints. Group details use generated labels rather than emails or addresses. Import is an authenticated host-only transaction with an empty-cart precondition, final validation against all members' restrictions, cart revision increment, combined restrictions stored in cart rules, and an imported group state. The host then checks out through the existing MCP confirmation flow. Browser UI polls shared state every four seconds while open. These additions do not change the eight MCP tools or evaluation token contract. SQLite durability remains dependent on deployment storage; configured PostgreSQL keeps these records outside the app container.
 
 ## Ranking and reviews
 
 The commerce search schema adds optional `lowest_rating`, `fastest` and `slowest` sorts. Rating rankings use the supplied restaurant rating; ETA ranking uses the minimum ETA among eligible dishes per restaurant, not distance alone. No closed or incompatible dishes become visible because of ranking.
 
-SQLite `restaurant_reviews` records the authenticated user, delivered order, restaurant, rating, comment and update timestamp; the composite primary key allows one editable review per delivered order and restaurant. The service validates ownership and the restaurant's inclusion in the completed order before writing. Numeric average/count metadata can be returned by search; textual reviews are isolated to dedicated authenticated REST endpoints and rendered with textContent to avoid HTML execution or LLM injection. The seed rating and the verified simulated-order review rating remain separate. No nutrition measurements were provided, so calories are nullable rather than invented.
+The `restaurant_reviews` table records the authenticated user, delivered order, restaurant, rating, comment and update timestamp; the composite primary key allows one editable review per delivered order and restaurant. The service validates ownership and the restaurant's inclusion in the completed order before writing. Numeric average/count metadata can be returned by search; textual reviews are isolated to dedicated authenticated REST endpoints and rendered with textContent to avoid HTML execution or LLM injection. The seed rating and the verified simulated-order review rating remain separate. No nutrition measurements were provided, so calories are nullable rather than invented.
 
 The revised frontend uses local CSS and ordinary system fonts, not an external UI library. Topic selection is a client-side drafting aid with no API mutation; group and review shortcuts open the existing dialogs. User messages still pass through the same authenticated SSE chat endpoint, deterministic approval logic and MCP calls. Greetings and thanks only read the cart. All structured order and confirmation semantics are unchanged.
 
@@ -153,3 +153,8 @@ For an unavailable named biryani, restaurant or dessert, the agent runs a second
 ## Final menu and constraint hardening
 
 Alias normalization is shared by commerce, Genie and group import, including general nut exclusions; unsupported allergen categories fail closed. Budget parsing distinguishes money limits from minute limits. Exact restaurant names or IDs are resolved against seed metadata; specific restaurant and dish filters are applied together. Menu browsing calls get_menu without mutating the cart, filters profile and conversation constraints, excludes closed restaurants from selection, and keeps the original confirmation workflow for a selected dish.
+
+
+## Managed PostgreSQL storage
+
+`storage.py` selects PostgreSQL through the secret `DATABASE_URL` or SQLite through `TWIGGY_DB` when no URL is set. SQL remains parameterized. PostgreSQL uses double precision for Unix timestamps (including cancellation) and transaction-scoped advisory locking for mutation sequences, preserving the original SQLite write serialization and one-time confirmation behavior. A database outage fails requests rather than writing to a different database. Catalogue JSON remains identical; there is no automatic migration of earlier ephemeral user data. Account login timestamps are updated only on successful registered signup/login and are not exposed in API responses. The connection URL must stay in deployment secrets. A pooled PostgreSQL URL can be used; prepared statements are disabled for connection pooler compatibility. Single-worker Genie chat state is still in memory, not durable across restarts. The health route reports the configured backend without exposing credentials or polling the external database.

@@ -139,7 +139,7 @@ def reviewable_orders(a=Depends(auth)):return extras.reviewable_orders(a[0])
 def submit_review(restaurant_id:str,body:ReviewInput,a=Depends(auth)):
     return extras.submit_review(a[0],body.order_id,restaurant_id,body.stars,body.comment)
 @app.get('/health')
-def health():return {'status':'ok','restaurants':len(c.RESTAURANTS),'dishes':len(c.DISHES)}
+def health():return {'status':'ok','restaurants':len(c.RESTAURANTS),'dishes':len(c.DISHES),'storage':'postgresql' if c.storage.is_postgres() else 'sqlite'}
 @app.get('/')
 def index():return FileResponse(c.BASE/'static/index.html')
 app.mount('/static',StaticFiles(directory=c.BASE/'static'),name='static')

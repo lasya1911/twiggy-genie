@@ -6,8 +6,9 @@ import commerce as c
 
 def init():
     with c.db() as db:
+        if c.storage.is_postgres():db.execute("BEGIN IMMEDIATE")
         db.executescript("""
-        CREATE TABLE IF NOT EXISTS meal_groups(code TEXT PRIMARY KEY, owner TEXT NOT NULL, city TEXT NOT NULL, budget INTEGER NOT NULL, created REAL NOT NULL, state TEXT DEFAULT 'OPEN');
+        CREATE TABLE IF NOT EXISTS meal_groups(code TEXT PRIMARY KEY, owner TEXT NOT NULL, city TEXT NOT NULL, budget INTEGER NOT NULL, created DOUBLE PRECISION NOT NULL, state TEXT DEFAULT 'OPEN');
         CREATE TABLE IF NOT EXISTS group_members(code TEXT,user_id TEXT,label TEXT,PRIMARY KEY(code,user_id));
         CREATE TABLE IF NOT EXISTS group_items(code TEXT,user_id TEXT,dish_id TEXT,quantity INTEGER,PRIMARY KEY(code,user_id,dish_id));
         """)
@@ -40,7 +41,7 @@ def snapshot(db,g,uid):
     rows=db.execute('SELECT i.*,m.label FROM group_items i JOIN group_members m ON i.code=m.code AND i.user_id=m.user_id WHERE i.code=? ORDER BY m.label,i.dish_id',(g['code'],)).fetchall()
     _,p=c.user(db,g['owner'])
     items=[{'dish':c.dish(c.DISHES[r['dish_id']],p).model_dump(),'quantity':r['quantity'],'member':r['label'],'mine':r['user_id']==uid,'subtotal':c.DISHES[r['dish_id']]['price']*r['quantity']} for r in rows]
-    return {'code':g['code'],'city':g['city'],'budget':g['budget'],'host':uid==g['owner'],'state':'EXPIRED' if g['state']=='OPEN' and time.time()-g['created']>86400 else g['state'],'items':items,'total':sum(r['subtotal'] for r in items),'members':db.execute('SELECT count(*) FROM group_members WHERE code=?',(g['code'],)).fetchone()[0]}
+    return {'code':g['code'],'city':g['city'],'budget':g['budget'],'host':uid==g['owner'],'state':'EXPIRED' if g['state']=='OPEN' and time.time()-g['created']>86400 else g['state'],'items':items,'total':sum(r['subtotal'] for r in items),'members':db.execute('SELECT count(*) AS n FROM group_members WHERE code=?',(g['code'],)).fetchone()['n']}
 
 def create(uid,budget):
     with c.db() as db:
@@ -57,7 +58,7 @@ def join(uid,code):
         if not g or g['state']!='OPEN' or time.time()-g['created']>86400:raise c.DomainError('Group invitation is invalid or expired.')
         _,p=c.user(db,uid)
         if p.city!=g['city']:raise c.DomainError('Set your profile to the group delivery city first: '+g['city'])
-        n=db.execute('SELECT count(*) FROM group_members WHERE code=?',(code,)).fetchone()[0]
+        n=db.execute('SELECT count(*) AS n FROM group_members WHERE code=?',(code,)).fetchone()['n']
         if not db.execute('SELECT 1 FROM group_members WHERE code=? AND user_id=?',(code,uid)).fetchone():
             if n>=20:raise c.DomainError('Group is full.')
             db.execute('INSERT INTO group_members VALUES(?,?,?)',(code,uid,'Guest '+str(n)))
@@ -118,7 +119,7 @@ def reviews(uid,rid):
         if not r or r['city']!=p.city:raise c.DomainError('Restaurant not available in your city.')
         stats=db.execute('SELECT AVG(stars) avg_stars,COUNT(*) n FROM restaurant_reviews WHERE restaurant_id=?',(rid,)).fetchone()
         rows=db.execute('SELECT stars,comment,updated FROM restaurant_reviews WHERE restaurant_id=? ORDER BY updated DESC LIMIT 20',(rid,)).fetchall()
-        return {'restaurant_id':rid,'catalogue_rating':r['rating'],'customer_rating':round(stats['avg_stars'],2) if stats['n'] else None,'review_count':stats['n'],'reviews':[{'stars':i['stars'],'comment':i['comment'],'updated':i['updated']} for i in rows]}
+        return {'restaurant_id':rid,'catalogue_rating':r['rating'],'customer_rating':round(float(stats['avg_stars']),2) if stats['n'] else None,'review_count':stats['n'],'reviews':[{'stars':i['stars'],'comment':i['comment'],'updated':i['updated']} for i in rows]}
 
 def submit_review(uid,order_id,rid,stars,comment):
     # Only a completed, owned simulated order qualifies; never trust a client-supplied user identity.

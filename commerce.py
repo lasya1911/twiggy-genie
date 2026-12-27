@@ -1,6 +1,7 @@
-"""Persistent commerce domain. All mutations are checked inside SQLite transactions."""
-import json, os, sqlite3, secrets, time, math, hashlib, hmac, re
+"""Persistent commerce domain. All mutations are checked inside database transactions."""
+import json, os, secrets, time, math, hashlib, hmac, re
 from pathlib import Path
+import storage
 from typing import Literal
 from pydantic import BaseModel, Field, ConfigDict
 BASE=Path(__file__).parent
@@ -45,28 +46,36 @@ class Preview(BaseModel):
 class Order(BaseModel):
     order_id:str; status:str; cart:Cart; address:str; placed_at:float; history:list[str]
 def db():
-    c=sqlite3.connect(os.getenv('TWIGGY_DB',str(BASE/'twiggy.sqlite3')),timeout=15,isolation_level=None)
-    c.row_factory=sqlite3.Row
-    return c
+    return storage.connect()
 def init():
     with db() as c:
-        c.executescript("""PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,token TEXT UNIQUE,profile TEXT,cart TEXT DEFAULT '{}',revision INTEGER DEFAULT 0,cart_rules TEXT DEFAULT '{}');
-        CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id TEXT,revision INTEGER,expires REAL,used INTEGER DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,cart TEXT,address TEXT,placed REAL,cancelled INTEGER DEFAULT 0);
+        if storage.is_postgres():
+            c.execute('BEGIN IMMEDIATE')
+        else:
+            c.execute('PRAGMA journal_mode=WAL')
+        c.executescript("""CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,token TEXT UNIQUE,profile TEXT,cart TEXT DEFAULT '{}',revision INTEGER DEFAULT 0,cart_rules TEXT DEFAULT '{}',last_login_at DOUBLE PRECISION);
+        CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id TEXT,revision INTEGER,expires DOUBLE PRECISION,used INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,cart TEXT,address TEXT,placed DOUBLE PRECISION,cancelled DOUBLE PRECISION DEFAULT 0);
         CREATE INDEX IF NOT EXISTS orders_owner ON orders(user_id);
-        CREATE TABLE IF NOT EXISTS restaurant_reviews(user_id TEXT NOT NULL,order_id TEXT NOT NULL,restaurant_id TEXT NOT NULL,stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5),comment TEXT NOT NULL,updated REAL NOT NULL,PRIMARY KEY(user_id,order_id,restaurant_id));
+        CREATE TABLE IF NOT EXISTS restaurant_reviews(user_id TEXT NOT NULL,order_id TEXT NOT NULL,restaurant_id TEXT NOT NULL,stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5),comment TEXT NOT NULL,updated DOUBLE PRECISION NOT NULL,PRIMARY KEY(user_id,order_id,restaurant_id));
         CREATE INDEX IF NOT EXISTS reviews_restaurant ON restaurant_reviews(restaurant_id);""")
-        if 'cart_rules' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
-            c.execute("ALTER TABLE users ADD COLUMN cart_rules TEXT DEFAULT '{}'")
+        if storage.is_postgres():
+            c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS cart_rules TEXT DEFAULT '{}'")
+            c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at DOUBLE PRECISION")
+        else:
+            columns={r['name'] for r in c.execute('PRAGMA table_info(users)')}
+            if 'cart_rules' not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN cart_rules TEXT DEFAULT '{}'")
+            if 'last_login_at' not in columns:
+                c.execute("ALTER TABLE users ADD COLUMN last_login_at DOUBLE PRECISION")
 def password_hash(p,salt=None):
     salt=salt or secrets.token_hex(16)
     return salt+':'+hashlib.scrypt(p.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
 def create_user(p,email=None,password=None):
     token=secrets.token_urlsafe(32); uid=secrets.token_hex(16)
     try:
-        with db() as c: c.execute('INSERT INTO users(id,email,password,token,profile) VALUES(?,?,?,?,?)',(uid,email.lower().strip() if email else None,password_hash(password) if password else None,hashlib.sha256(token.encode()).hexdigest(),p.model_dump_json()))
-    except sqlite3.IntegrityError: raise DomainError('Account already exists.')
+        with db() as c: c.execute('INSERT INTO users(id,email,password,token,profile,last_login_at) VALUES(?,?,?,?,?,?)',(uid,email.lower().strip() if email else None,password_hash(password) if password else None,hashlib.sha256(token.encode()).hexdigest(),p.model_dump_json(),time.time() if email else None))
+    except storage.INTEGRITY_ERRORS: raise DomainError('Account already exists.')
     return token
 def login(email,password):
     with db() as c:
@@ -74,7 +83,7 @@ def login(email,password):
         user=c.execute('SELECT * FROM users WHERE email=?',(email.lower().strip(),)).fetchone()
         if not user or not user['password'] or not hmac.compare_digest(user['password'],password_hash(password,user['password'].split(':')[0])): raise DomainError('Invalid email or password.')
         token=secrets.token_urlsafe(32)
-        c.execute('UPDATE users SET token=? WHERE id=?',(hashlib.sha256(token.encode()).hexdigest(),user['id']))
+        c.execute('UPDATE users SET token=?,last_login_at=? WHERE id=?',(hashlib.sha256(token.encode()).hexdigest(),time.time(),user['id']))
     return token
 def authenticate(token):
     if not token: raise DomainError('Missing bearer token.')
@@ -149,7 +158,7 @@ def dish(d,p,sales=None):
     return Dish(**{**d,'allergens':sorted(actual_allergens(d))},eta_minutes=eta(d,p),simulated_sales=(sales or {}).get(d['id'],0))
 def review_stats():
     with db() as conn:
-        return {row['restaurant_id']:(round(row['avg_stars'],2),row['n']) for row in conn.execute('SELECT restaurant_id,AVG(stars) avg_stars,COUNT(*) n FROM restaurant_reviews GROUP BY restaurant_id')}
+        return {row['restaurant_id']:(round(float(row['avg_stars']),2),row['n']) for row in conn.execute('SELECT restaurant_id,AVG(stars) avg_stars,COUNT(*) n FROM restaurant_reviews GROUP BY restaurant_id')}
 def restaurant(r,ds,p,stats=None):
     rating,count=(stats or {}).get(r['id'],(None,0))
     return Restaurant(customer_rating=rating,review_count=count,**{k:r[k] for k in ('id','name','city','cuisine','rating','is_open','price_band','open_hours')},eta_minutes=min((d.eta_minutes for d in ds),default=0),dishes=ds,distance_km=round(distance(r,p),2),distance_basis='profile_coordinates' if p.lat is not None and p.lng is not None else 'city_centre')

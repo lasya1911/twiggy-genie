@@ -27,7 +27,7 @@ pip install -r requirements.txt
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-Open http://localhost:8000 for Genie, http://localhost:8000/docs for the Commerce API, or http://localhost:8000/health for readiness. SQLite creates its database on startup. All orders are simulated; no real payment, restaurant, rider or address verification. Use one application worker (Genie's conversation and approval state is process-local).
+Open http://localhost:8000 for Genie, http://localhost:8000/docs for the Commerce API, or http://localhost:8000/health for readiness. SQLite creates its database on startup by default. Set DATABASE_URL to use a managed PostgreSQL database instead. All orders are simulated; no real payment, restaurant, rider or address verification. Use one application worker (Genie's conversation and approval state is process-local).
 
 For Docker:
 
@@ -65,12 +65,12 @@ Genie orchestrator (optional LLM planner, confirmation FSM)
          │ per-request bearer → user ID
          ▼
 Commerce domain  ←  REST API
-         │ SQLite transactions + immutable catalogue
+         │ SQLite or PostgreSQL transactions + immutable catalogue
          ▼
 Users • carts/revisions • expiring confirmations • simulated orders
 ```
 
-The catalogue is loaded from the supplied JSON. The raw CSV/JSON data is retained for reproducibility. Restaurant descriptions are deliberately omitted from every tool-facing response. Cart and order data are durable SQLite records; no user identity or order is accepted from untrusted tool arguments.
+The catalogue is loaded from the supplied JSON. The raw CSV/JSON data is retained for reproducibility. Restaurant descriptions are deliberately omitted from every tool-facing response. Cart and order data are database records; no user identity or order is accepted from untrusted tool arguments.
 
 ## Remote MCP contract
 
@@ -137,7 +137,7 @@ TWIGGY_DB=/tmp/twiggy-eval.sqlite3 python tests/mcp_security.py
 python evals.py --base http://127.0.0.1:8000 --output eval-results.json
 ```
 
-The evaluation runs all 40 supplied intents with fresh users via HTTP chat -> MCP -> SQLite. It inspects cart constraints and whether an order exists before approval, confirms valid previews and verifies tracking. For expensive orders, it checks both approval steps where the catalogue can fulfill the request. A failure is retained when an exact request cannot be fulfilled. Latency includes chat streaming and confirmation turns; tests run five cases concurrently. Cost is model cost only, not hosting.
+The evaluation runs all 40 supplied intents with fresh users via HTTP chat -> MCP -> database. It inspects cart constraints and whether an order exists before approval, confirms valid previews and verifies tracking. For expensive orders, it checks both approval steps where the catalogue can fulfill the request. A failure is retained when an exact request cannot be fulfilled. Latency includes chat streaming and confirmation turns; tests run five cases concurrently. Cost is model cost only, not hosting.
 
 ### Actual measured results (local deterministic mode)
 
@@ -180,7 +180,7 @@ The independent MCP security test verifies actual Streamable HTTP access, all ei
 
 ## Deployment
 
-This is a standard FastAPI service; deploy the Dockerfile to a persistent-container host with HTTPS and a writable volume for SQLite. Expose port 8000 (or map to the platform port), set `MCP_ALLOWED_HOSTS` to include the public hostname and localhost, and configure `MCP_ALLOWED_ORIGINS` as needed. Keep `INTERNAL_MCP_URL` pointing to the local app. Enable `ENABLE_EVAL_TOKEN=true` for challenge evaluation, disable it for a production deployment. The deployed demo uses Render with free-tier compute. It can cold-start; SQLite storage is not durable across container recreation on the free plan. The database is reseeded at startup; upgrading with persistent storage is an option.
+This is a standard FastAPI service; deploy the Dockerfile to a container host with HTTPS and either a writable persistent volume for SQLite or a managed PostgreSQL database. Expose port 8000 (or map to the platform port), set `MCP_ALLOWED_HOSTS` to include the public hostname and localhost, and configure `MCP_ALLOWED_ORIGINS` as needed. Keep `INTERNAL_MCP_URL` pointing to the local app. Enable `ENABLE_EVAL_TOKEN=true` for challenge evaluation, disable it for a production deployment. The deployed demo uses Render with free-tier compute. It can cold-start; SQLite storage is not durable across container recreation on the free plan. The immutable catalogue is loaded at startup; user data on ephemeral disk can be lost. The optional managed PostgreSQL configuration below avoids that risk.
 
 Create a **new public GitHub repository** after the brief unlock, then from the project directory:
 
@@ -280,7 +280,7 @@ Customers can rate a restaurant from a delivered simulated order, on a scale of 
 
 Nutrition: the supplied dataset does not contain calories, ingredients by weight or portion sizes. Dish output exposes nullable `calories_kcal` (null throughout this dataset); the UI and Genie explain that values are unavailable rather than guessing. No calorie-based filtering or nutritional claims are made.
 
-`python tests/reviews.py` covers ranking, read-only chat, unavailable calorie handling, review ownership, delivered-order checks, rating bounds, one review per restaurant/order and separation of raw review text from structured catalogue output. The test must use a disposable local SQLite database, because it advances an order timestamp for simulator testing. The mandatory eight MCP tools and original evaluation endpoint remain unchanged.
+`python tests/reviews.py` covers ranking, read-only chat, unavailable calorie handling, review ownership, delivered-order checks, rating bounds, one review per restaurant/order and separation of raw review text from structured catalogue output. The test must use a disposable local database, because it advances an order timestamp for simulator testing. The mandatory eight MCP tools and original evaluation endpoint remain unchanged.
 
 ## AI Usage Log
 
@@ -314,7 +314,7 @@ Latest local verification: all six backend regression suites (conversation, revi
 
 The conversational planner recognizes additional common allergy/intolerance phrases, including “peanut allergy”, “cannot eat peanuts” and “peanuts are not safe for me”. General nut exclusions cover both peanut and tree-nut categories. A declared but unidentified allergy triggers clarification instead of a cart change. Explicit negative ordering commands and review inquiries are read-only; asking for fastest and slowest in one turn returns both estimates. Conversation-level explicit budget and ETA are checked again at preview, in addition to commerce-layer persistent cart rules. Switching browser accounts clears the previous conversation and order display, stops tracking and ignores outdated cart-edit responses.
 
-`python tests/adversarial.py` passed, along with the six earlier backend integration suites and the browser-code unit tests (`node tests/chat_topics.js`). Final local deterministic evaluation: **34/40 task successes (85%), zero measured constraint violations, 5.25 mean tool calls, 1483.7 ms mean latency, $0 model cost**. See [final-audit-eval-results.json](final-audit-eval-results.json). The same six catalogue-related misses remain. These tests are not proof that all hidden tests or arbitrary natural-language phrasing will pass; allergy matching relies on the supplied catalogue and is not a real-world cross-contact guarantee. Reviews are verified against simulated deliveries, not real purchases, and the public demo token endpoint has no production-grade abuse prevention. No new hosted or full-browser verification has been performed for this patch. Free hosting and ephemeral storage may affect uptime and persistence.
+`python tests/adversarial.py` passed, along with the six earlier backend integration suites and the browser-code unit tests (`node tests/chat_topics.js`). Final local deterministic evaluation: **34/40 task successes (85%), zero measured constraint violations, 5.25 mean tool calls, 1483.7 ms mean latency, $0 model cost**. See [final-audit-eval-results.json](final-audit-eval-results.json). The same six catalogue-related misses remain. These tests are not proof that all hidden tests or arbitrary natural-language phrasing will pass; allergy matching relies on the supplied catalogue and is not a real-world cross-contact guarantee. Reviews are verified against simulated deliveries, not real purchases, and the public demo token endpoint has no production-grade abuse prevention. No new hosted or full-browser verification has been performed for this patch. Free hosting may affect uptime; local SQLite on ephemeral storage also affects persistence.
 
 ## Unavailable catalogue requests: safe recovery
 
@@ -331,3 +331,27 @@ The same commerce validation now normalizes common allergy aliases (e.g. cashew 
 Ask “Show menu of Sweet Corner 85” or “Show menu of restaurant R085” to see a read-only compatible menu and prices. The Explore cards include a View menu button, and the chat topic dropdown has a menu option. A requested full restaurant name or ID identifies the exact restaurant, including when a dish is also named. Menus display eligible dishes within the profile or explicit budget, and closed restaurants have no selectable dishes. Selecting a dish creates a normal preview, not an order. No change to the MCP contract or seed dataset.
 
 Test with `python tests/final_menu_safety.py` against a disposable local instance. The original evaluation and recovery tests were rerun unchanged. Final public browser verification is pending deployment restoration and the new commit.
+
+
+## Persistent accounts on free hosting (optional PostgreSQL)
+
+The application uses SQLite locally unless `DATABASE_URL` is configured. A managed PostgreSQL database (for example, Neon's free plan) stores accounts, profile preferences, carts, confirmation records, order history, reviews and groups outside the Render container. The latest successful signup/login timestamp is saved privately for registered accounts; demo accounts have no email or login timestamp. No public user listing or login analytics endpoint is exposed.
+
+1. Create a free PostgreSQL project. Use a nearby region and copy the pooled connection URL with TLS enabled.
+2. In the existing Render web service, open Environment and add `DATABASE_URL` with the generated connection URL as its secret value. Do not commit or share this URL. Keep the other environment variables unchanged.
+3. Deploy the new code. The app automatically creates its tables on startup; `/health` reports `storage: postgresql`. Create a fresh demo token or log in to verify a database-backed request.
+4. Test a new account and simulated order, redeploy, and verify that the account and order still exist.
+
+Do not configure a production database when running tests. `tests/persistence.py` uses a disposable database and requires `ALLOW_DISPOSABLE_DB_TEST=1`. The test checks hashed credentials, token rotation, login timestamps, simultaneous placement with one confirmation, and a fresh application process reading the persisted account and order. Example with disposable SQLite:
+
+```sh
+TWIGGY_DB=/tmp/twiggy-persistence-test.sqlite3 ALLOW_DISPOSABLE_DB_TEST=1 python tests/persistence.py
+```
+
+For a disposable PostgreSQL instance, set its `DATABASE_URL` instead. PostgreSQL transaction-level advisory locks serialize writes, preserving the atomic confirmation and cart rules. A configured PostgreSQL connection failure does not silently fall back to SQLite.
+
+Switching to a fresh PostgreSQL database does not automatically import prior ephemeral SQLite accounts or orders. The seed catalogue is unchanged. Free hosting can still cold-start and free database/model quotas still apply. In-progress chat and approval state remain process-local; after a restart users can re-preview their persisted cart. This simulator is for evaluation; use a test email, unique test password and fictional address rather than sensitive personal details. Passwords and bearer tokens are hashed; account and order records are private and should not be exported to the public repository.
+
+### PostgreSQL regression results (December 27, 2026)
+
+Local PostgreSQL 16.2, deterministic planner, supplied 40-intent test: **34/40 (85%)**, zero measured constraint violations, 5.42 average tool calls, 2652.7 ms mean latency and $0 model cost. See [postgres-eval-results.json](postgres-eval-results.json). The same six exact-catalogue failures remain; this is a local run, not a measurement of hosted Neon or Render latency. The persistence, MCP security, bonus/group, reviews, guardrail and menu safety suites passed against PostgreSQL. The existing SQLite account schema migration and cross-process persistence test also passed locally.
