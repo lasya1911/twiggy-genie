@@ -127,6 +127,17 @@ async def import_group(code:str,a=Depends(auth)):
         cart=extras.transfer(a[0],code)
         agent.STATES.pop(a[0],None)
         return cart
+class ReviewInput(BaseModel):
+    order_id:str=Field(min_length=1,max_length=100)
+    stars:int=Field(ge=1,le=5)
+    comment:str=Field(default='',max_length=500)
+@app.get('/api/restaurants/{restaurant_id}/reviews')
+def restaurant_reviews(restaurant_id:str,a=Depends(auth)):return extras.reviews(a[0],restaurant_id)
+@app.get('/api/reviewable-orders')
+def reviewable_orders(a=Depends(auth)):return extras.reviewable_orders(a[0])
+@app.post('/api/restaurants/{restaurant_id}/reviews')
+def submit_review(restaurant_id:str,body:ReviewInput,a=Depends(auth)):
+    return extras.submit_review(a[0],body.order_id,restaurant_id,body.stars,body.comment)
 @app.get('/health')
 def health():return {'status':'ok','restaurants':len(c.RESTAURANTS),'dishes':len(c.DISHES)}
 @app.get('/')

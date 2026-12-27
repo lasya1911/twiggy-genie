@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "id": 5,
+      "original_exact_success": false,
+      "safe_alternative_recovery": true,
+      "selected_dish": "D0869",
+      "quantity": 10,
+      "total": 3410,
+      "extra_confirmation": true
+    },
+    {
+      "id": 6,
+      "original_exact_success": false,
+      "safe_alternative_recovery": true,
+      "selected_dish": "D1354",
+      "quantity": 1,
+      "total": 100,
+      "extra_confirmation": false
+    },
+    {
+      "id": 15,
+      "original_exact_success": false,
+      "safe_alternative_recovery": true,
+      "selected_dish": "D1706",
+      "quantity": 2,
+      "total": 342,
+      "extra_confirmation": false
+    },
+    {
+      "id": 20,
+      "original_exact_success": false,
+      "safe_alternative_recovery": true,
+      "selected_dish": "D1228",
+      "quantity": 1,
+      "total": 136,
+      "extra_confirmation": false
+    },
+    {
+      "id": 29,
+      "original_exact_success": false,
+      "safe_alternative_recovery": true,
+      "selected_dish": "D1301",
+      "quantity": 2,
+      "total": 272,
+      "extra_confirmation": false
+    },
+    {
+      "id": 34,
+      "original_exact_success": false,
+      "safe_alternative_recovery": true,
+      "selected_dish": "D0831",
+      "quantity": 1,
+      "total": 184,
+      "explicit_budget_increase": true
+    }
+  ],
+  "recovered": 6,
+  "exact_successes_claimed": 0
+}

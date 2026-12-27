@@ -44,9 +44,18 @@ def normalize_hinglish(text):
     ]:t=re.sub(pattern,replacement,t)
     return re.sub(r'\s+',' ',t).strip()
 def words(text):
-    text=text.lower().strip()
+    text=text.lower().strip().replace('’',"'").replace('‘',"'")
     text=re.sub(r'\bbiryanis\b','biryani',text)
     return text
+def discovery_sort(text):
+    if re.search(r"\b(?:least recommended|lowest[- ]rated|worst[- ]rated|lowest rating|poorly rated)\b",text):return 'lowest_rating'
+    if re.search(r"\b(?:slowest|longest delivery|longest eta)\b",text):return 'slowest'
+    if re.search(r"\b(?:fastest|quickest|shortest delivery|shortest eta)\b",text):return 'fastest'
+    if re.search(r"\b(?:closest|nearest)\b",text):return 'distance'
+    if re.search(r"\b(?:best sellers?|bestsellers?|popular dishes)\b",text):return 'bestsellers'
+    if re.search(r"\b(?:top[- ]rated|highest[- ]rated|most recommended|recommend)\b",text):return 'rating'
+    return None
+
 def parse(text):
     t=words(text); f={}
     price=re.search(r'(?:under|below|less than|within|budget(?: of)?|up to|max(?:imum)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)',t)
@@ -59,10 +68,18 @@ def parse(text):
     elif re.search(r'\b(?:non[- ]?vegetarian|non[- ]?veg)\b',t):f['diet']='nonveg'
     elif 'eggetarian' in t:f['diet']='eggetarian'
     elif 'vegetarian' in t or re.search(r'\bveg\b',t):f['diet']='veg'
-    f['allergens']=[x for x,pattern in {'peanut':'peanuts?|groundnuts?','dairy':'dairy|milk','gluten':'gluten|wheat','soy':'soy|soya','egg':'eggs?','tree_nut':'tree nuts?|nuts','shellfish':'shellfish|prawns?'}.items() if re.search(r'(?:no |without |allergic to |avoid )(?:any )?(?:'+pattern+r')\b|\b(?:'+pattern+r')[- ]free',t)]
-    for group in re.findall(r'\b(?:no|without|avoid|allergic to)\s+([a-z ,]+)',t):
-        for word,allergen in [('peanut','peanut'),('groundnut','peanut'),('gluten','gluten'),('wheat','gluten'),('dairy','dairy'),('milk','dairy'),('soy','soy'),('egg','egg'),('shellfish','shellfish'),('prawn','shellfish'),('tree nut','tree_nut')]:
-            if re.search(r'\b'+word+r's?\b',group) and allergen not in f['allergens']:f['allergens'].append(allergen)
+    exclusion=r"(?:no|without|avoid|allergic to|allergy to|allergies to|intolerant to|cannot eat|can't eat|cannot have|can't have|don't eat|must avoid|unable to eat)"
+    patterns={'peanut':r'peanuts?|groundnuts?', 'dairy':r'dairy|milk|lactose', 'gluten':r'gluten|wheat', 'soy':r'soy|soya', 'egg':r'eggs?', 'tree_nut':r'tree nuts?|nuts?|almonds?|cashews?|walnuts?|pistachios?', 'shellfish':r'shellfish|prawns?|shrimp'}
+    f['allergens']=[]
+    for allergen,pattern in patterns.items():
+        if re.search(r'\b'+exclusion+r'\s+(?:any )?(?:'+pattern+r')\b|\b(?:'+pattern+r')(?:[- ]free|\s+(?:allerg(?:y|ies)|intolerance|are not safe|is not safe|are unsafe|is unsafe))\b',t):
+            f['allergens'].append(allergen)
+    for group in re.findall(r'\b'+exclusion+r'\s+([a-z ,]+)',t):
+        for allergen,pattern in patterns.items():
+            if re.search(r'\b(?:'+pattern+r')\b',group) and allergen not in f['allergens']:f['allergens'].append(allergen)
+    # Unqualified nut exclusions conservatively cover both peanuts and tree nuts.
+    if re.search(r'\b'+exclusion+r'\s+(?:any )?nuts?\b|\bnuts?[- ](?:free|allerg(?:y|ies))\b',t):
+        if 'peanut' not in f['allergens']:f['allergens'].append('peanut')
     q=re.search(r'\b(?:order|get me|make it|add|for)\s+(\d+|two|three|four|five)\b',t)
     if q:f['quantity']={'two':2,'three':3,'four':4,'five':5}.get(q[1],int(q[1]) if q[1].isdigit() else 1)
     name=next((n for n in NAMES if n in t),None)
@@ -139,20 +156,38 @@ async def run(uid,token,text,emit):
                            (diet=='veg' and x['dish']['veg_type']!='veg') or
                            (diet=='eggetarian' and x['dish']['veg_type']=='nonveg') for x in current['items']):
                         return await reply('Your cart contains a dish that conflicts with a restriction mentioned in this conversation. Please remove or replace that item before ordering.','clarify')
+                    limits=state.get('constraints',{})
+                    if limits.get('budget') is not None and current['total']>limits['budget']:
+                        return await reply(f"Your cart exceeds the stated ₹{limits['budget']} budget. Reduce the quantity or give me a new order budget.",'clarify')
+                    if limits.get('max_eta') is not None and current['eta_minutes']>limits['max_eta']:
+                        return await reply("Your cart exceeds the delivery time you requested. Choose a faster option or tell me a new time limit.",'clarify')
                     pr=await call('preview_order');state['pending']=pr;state['extra']=False
                     cart=pr['cart'];lines=', '.join(f"{x['quantity']} × {x['dish']['name']}" for x in cart['items'])
-                    return await reply(f"I've prepared {lines}. Total ₹{cart['total']:,}, estimated {cart['eta_minutes']} min. Deliver to {pr['address']}. Shall I place this order?"+(' This is above ₹2,000, so I will ask for a second confirmation.' if pr['requires_extra_confirmation'] else ''),'preview',preview=pr)
+                    return await reply(f"Here's what I've got for you: {lines}.\nTotal: ₹{cart['total']:,} · Estimated delivery: {cart['eta_minutes']} min.\nDelivery address: {pr['address']}.\nHappy with this? Reply yes to place your order."+(' This is above ₹2,000, so I will ask for a second confirmation.' if pr['requires_extra_confirmation'] else ''),'preview',preview=pr)
                 try:
+                    if re.fullmatch(r'(?:hi|hello|hey|hey genie|hello genie|good morning|good afternoon|good evening)[.! ]*',t):
+                        return await reply("Hey! I'm Genie. What are you in the mood for? You can give me a dish, a budget or even your delivery time.",'clarify')
+                    if re.fullmatch(r'(?:thanks|thank you|thank you genie|thanks genie|great thanks|okay thanks)[.! ]*',t):
+                        message="You're welcome! Let me know if you'd like anything else."
+                        if state.get('pending'):message+=" Your order is still waiting for confirmation."
+                        return await reply(message)
                     if YES.fullmatch(t):
                         pr=state.get('pending')
-                        if not pr:return await reply('There is no pending order preview. What would you like to order?','clarify')
+                        if not pr:return await reply('Nothing is waiting for approval yet. What would you like to order?','clarify')
                         if pr['requires_extra_confirmation'] and not state.get('extra'):
                             state['extra']=True
-                            return await reply(f"Please confirm once more: place the order for ₹{pr['cart']['total']:,}? Reply yes to proceed.",'extra_confirmation',preview=pr)
+                            return await reply(f"That's a larger order at ₹{pr['cart']['total']:,}. Just to be sure, would you like me to place it? Reply yes again to proceed.",'extra_confirmation',preview=pr)
                         order=await call('place_order',confirmation_id=pr['confirmation_id'],high_value_confirmed=bool(state.get('extra')))
                         state.pop('pending',None);state['order']=order['order_id']
-                        return await reply(f"Order {order['order_id']} placed! I'll keep you updated.",'ordered',order=order)
+                        return await reply(f"You're all set! Order {order['order_id']} is placed. You can follow its progress right here.",'ordered',order=order)
                     state.pop('pending',None);state['extra']=False
+                    # Apply explicit restrictions before read-only and edit branches.
+                    stated=parse(t)
+                    state['allergens']=sorted(set(state.get('allergens',[]))|set(stated['allergens']))
+                    if re.search(r"\b(?:allerg(?:y|ies|ic)|intoleran(?:ce|t))\b",t) and not stated['allergens']:
+                        return await reply("Which ingredient are you allergic or intolerant to? I won't change the cart until you clarify.",'clarify')
+                    if re.search(r"\b(?:do not|don't|dont|never|no need to|not going to)\s+(?:order|add|buy|place|swap|get me|make it)\b|\b(?:just browsing|only wanted to ask|don't want to order|not ready to order)\b",t):
+                        return await reply("Understood. I won't make any changes or place an order.")
                     if hindi and re.search(r'\b(?:nahi|nahin|mat)\b',t):
                         return await reply('Please clarify the restriction or action before I change anything.','clarify')
                     if re.search(r'\b(track|where is|status)\b',t):
@@ -167,8 +202,14 @@ async def run(uid,token,text,emit):
                         return await reply('Your order is cancelled.','cancelled',order=order)
                     cart=await call('view_cart')
                     if t in ('cart','view cart','show cart'):return await reply('Here is your cart.')
+                    if re.search(r'\b(?:calories|calorie|kcal|nutrition|nutritional)\b',t):
+                        return await reply('The supplied catalogue has no calories, portion weights or nutrition values. I cannot verify calorie counts or filter by them. Would you like to search by cuisine, price or another available preference?','clarify')
                     if t in ('review my cart','review cart','preview order','checkout'):return await preview()
-                    if t in ('no','no thanks','not now'):return await reply('No order placed. Your cart is still here.')
+                    if re.search(r'\b(?:reviews|customer ratings|restaurant reviews|rate and review|rate a restaurant)\b',t):
+                        return await reply("You can view customer reviews in Explore using Rate & Review. To write a review, choose a delivered order. I haven't changed your cart.")
+                    if t in ('no','no thanks','not now'):
+                        state.pop('alternative_offer',None)
+                        return await reply("No problem. I've kept your cart for later. Nothing has been ordered.")
                     if re.search(r'\b(?:my usual|usual order|order history|past orders|what should i eat now|recommend for now|time of day|recommend for me)\b',t):
                         f=parse(t); exclusions=sorted(set(state.get('allergens',[]))|set(f.get('allergens',[])))
                         priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
@@ -225,9 +266,22 @@ async def run(uid,token,text,emit):
                     # Card labels are display metadata, not extra cuisine/dish filters.
                     # E.g. "Biryani Express" may actually serve Desserts.
                     f=parse(t.split(' (',1)[0] if selected else t)
+                    offer=state.get('alternative_offer',{})
                     if selected:
                         for k,v in state.pop('suggestion_limits',{}).items():f.setdefault(k,v)
-                    discovery=not re.search(r'\b(order|add|swap|get me|buy)\b',t) and bool(re.search(r'\b(closest|nearest|top[- ]rated|highest[- ]rated|best sellers?|bestsellers?|popular dishes|recommend)\b',t))
+                        # A specific alternative is only selected by a user's explicit dish ID.
+                        if selected[1].upper() in offer.get('ids',[]):
+                            if not re.match(r'^(?:please )?order\b',t):
+                                state['alternative_offer']=offer
+                                return await reply('To choose this alternative, say order dish followed by its ID. Nothing has changed.','clarify')
+                            if offer.get('minimum_budget') and f.get('budget',0)<offer['minimum_budget']:
+                                state['alternative_offer']=offer
+                                return await reply(f"That option costs at least ₹{offer['minimum_budget']:,}. Please state a new budget explicitly if you want it. Nothing has changed.",'clarify')
+                    if offer:
+                        # Keep the original restrictions even when the customer types the
+                        # dish name instead of clicking the suggested ID.
+                        for k,v in offer['limits'].items():f.setdefault(k,v)
+                    discovery=not re.search(r'\b(order|add|swap|get me|buy)\b',t) and discovery_sort(t) is not None
                     f,cost,used=(f,0,False) if selected or discovery else await llm_plan(text,f,state)
                     prior=state.get('constraints',{})
                     old_allergens=state.get('allergens',[])
@@ -242,22 +296,29 @@ async def run(uid,token,text,emit):
                     if ('swap' in t or t.startswith('add ')) and 'max_eta' not in f and 'max_eta' in prior:f['max_eta']=prior['max_eta']
                     await emit({'type':'usage','cost_usd':cost,'llm':used})
                     if discovery:
-                        sort='distance' if re.search(r'\b(closest|nearest)\b',t) else 'bestsellers' if re.search(r'\b(best sellers?|bestsellers?|popular dishes)\b',t) else 'rating'
+                        sort=discovery_sort(t) or 'rating'
                         args={k:f[k] for k in ('cuisine','diet','max_eta','min_spice','max_spice','allergens') if k in f}
                         args.update(max_price=f.get('budget',p.budget),sort_by=sort,limit=5)
                         if f.get('restaurant'):args['query']=f['restaurant']
                         elif f.get('query') and not re.search(r'\b(restaurant|restaurants|best seller|bestseller|recommend)\b',f['query'],re.I):args['query']=f['query']
+                        if re.search(r'\b(?:fastest|quickest|shortest delivery|shortest eta)\b',t) and re.search(r'\b(?:slowest|longest delivery|longest eta)\b',t):
+                            first=(await call('search_restaurants',**{**args,'sort_by':'fastest','limit':1}))['restaurants']
+                            last=(await call('search_restaurants',**{**args,'sort_by':'slowest','limit':1}))['restaurants']
+                            if not first or not last:return await reply('No matching open restaurants to compare.','no_match')
+                            a,b=first[0],last[0]
+                            return await reply(f"Fastest: {a['name']} · {a['eta_minutes']} min.\nSlowest: {b['name']} · {b['eta_minutes']} min.\nEstimated using each restaurant's earliest matching dish. Nothing added to your cart.",'discovery',restaurants=[a,b])
                         results=(await call('search_restaurants',**args))['restaurants']
                         if not results:return await reply('No matching open restaurants within your saved preferences and budget. Would you like to change your search?','no_match')
                         basis='your saved coordinates' if p.lat is not None and p.lng is not None else 'the city centre (set delivery coordinates for a more accurate result)'
                         lines=[]
                         for r in results:
                             d=r['dishes'][0]
-                            label=f"{d['simulated_sales']} simulated servings ordered" if sort=='bestsellers' and d['simulated_sales'] else 'top-rated matching pick'
+                            label=f"{d['simulated_sales']} simulated servings ordered" if sort=='bestsellers' and d['simulated_sales'] else 'earliest matching ETA' if sort in ('fastest','slowest') else 'matching pick'
                             lines.append(f"{r['name']} · ★ {r['rating']:.1f} · {r['distance_km']:.2f} km — {d['name']}, ₹{d['price']}, {d['eta_minutes']} min ({label}; dish ★ {d['rating']:.1f})")
-                        return await reply('Here are matching recommendations. Distance is from '+basis+'. Bestseller rankings use simulated orders, with ratings as a fallback. No items were added.\n'+'\n'.join(lines),'discovery',restaurants=results)
-                    if not selected and not re.search(r'\b(closest|nearest|top[- ]rated|highest[- ]rated|best sellers?|bestsellers?)\b',t) and not any(k in f for k in ('query','cuisine','restaurant','dessert','min_spice','max_spice','diet','budget','max_eta')) and not f.get('allergens') and not any(x in t for x in ('lunch','dinner','breakfast','meal','snack')):
-                        return await reply('What are you in the mood for: a cuisine, a dish, or a budget?','clarify')
+                        heading={'lowest_rating':'Lowest catalogue ratings among matching open restaurants. This is a rating proxy, not a count of recommendations.','rating':'Highest catalogue ratings among matching open restaurants.','fastest':'Fastest estimated delivery among matching open restaurants.','slowest':'Slowest estimated delivery among matching open restaurants, comparing each restaurant’s earliest matching ETA.','distance':'Closest matching open restaurants. Distance is from '+basis+'.','bestsellers':'Bestseller rankings use simulated orders, with ratings as a fallback.'}[sort]
+                        return await reply(heading+' No items were added.\n'+'\n'.join(lines),'discovery',restaurants=results)
+                    if not selected and not discovery_sort(t) and not any(k in f for k in ('query','cuisine','restaurant','dessert','min_spice','max_spice','diet','budget','max_eta')) and not f.get('allergens') and not any(x in t for x in ('lunch','dinner','breakfast','meal','snack')):
+                        return await reply('Of course. What are you in the mood for, or how much would you like to spend?','clarify')
                     if 'swap' in t:
                         prior=state.get('constraints',{})
                         f={**{k:prior[k] for k in ('budget','diet','max_eta','allergens') if k in prior},**{k:v for k,v in f.items() if v!=[]}}
@@ -275,24 +336,73 @@ async def run(uid,token,text,emit):
                     query=f.get('query','')
                     allergens=set(map(c.norm,p.allergens+f.get('allergens',[])))
                     if ('prawn' in query and 'shellfish' in allergens) or ('egg' in query and 'egg' in allergens):
-                        return await reply('That dish conflicts with your saved allergy. I will not add it. Would you like a safe alternative?','refused')
+                        return await reply("That dish conflicts with your saved allergy, so I won't add it. Would you like me to find an alternative that matches your restrictions?",'refused')
                     args={k:f[k] for k in ('cuisine','diet','max_eta','min_spice','max_spice','allergens') if k in f}
                     args['max_price']=remaining//qty
                     if query and 'swap' not in t:args['query']=query
                     if f.get('dessert'):args['cuisine']='desserts'
                     if f.get('restaurant'):args['query']=f['restaurant']
                     if selected:args['query']=selected[1].upper()
-                    if not selected and re.search(r'\b(closest|nearest)\b',t):args['sort_by']='distance'
-                    elif re.search(r'\b(best sellers?|bestsellers?)\b',t):args['sort_by']='bestsellers'
-                    elif re.search(r'\b(top[- ]rated|highest[- ]rated)\b',t):args['sort_by']='rating'
+                    if not selected and discovery_sort(t):args['sort_by']=discovery_sort(t)
                     res=await call('search_restaurants',**args)
                     found=[(r,d) for r in res['restaurants'] for d in r['dishes']]
                     if 'swap' in t:found=[(r,d) for r,d in found if d['id']!=line['dish']['id'] and 'paneer' not in d['name'].lower()]
                     if f.get('dessert'):found=[(r,d) for r,d in found if d['name'].split(' (')[0].lower() in DESSERTS]
-                    if not found:return await reply('I could not find an open restaurant in your city with a matching safe dish within your constraints. Would you like a different dish or budget?','no_match')
+                    if not found:
+                        # Suggestions are read-only. Never change delivery city, relax safety,
+                        # substitute a requested item silently, or count this as exact fulfillment.
+                        alternatives=[]; note=None
+                        if not selected and 'swap' not in t and not t.startswith('add '):
+                            fallback={k:v for k,v in args.items() if k not in ('query','sort_by')}
+                            fallback['limit']=30
+                            if f.get('restaurant'):
+                                note=f"I couldn't find an eligible menu for {f['restaurant']} in {p.city}. Here are other restaurants to consider, not the requested restaurant."
+                            elif f.get('dessert'):
+                                fallback.pop('cuisine',None)
+                                if f.get('cuisine') and f['cuisine']!='desserts':fallback['cuisine']=f['cuisine']
+                                note=f"I couldn't find a matching dessert in {p.city}. These are savoury alternatives, not desserts."
+                            elif query and 'biryani' in query:
+                                ingredient=next((x for x in ('paneer','chicken','mutton','egg') if re.search(r'\b'+x+r'\b',query)),None)
+                                if ingredient:
+                                    if fallback.get('cuisine')=='biryani':fallback.pop('cuisine')
+                                    fallback['query']=ingredient
+                                    note=f"I couldn't find {query} in {p.city}. Here are other {ingredient} dishes, not biryani."
+                            if note:
+                                alt=await call('search_restaurants',**fallback)
+                                seen=set()
+                                for r,d in sorted(((r,d) for r in alt['restaurants'] for d in r['dishes']),key=lambda rd:(-rd[1]['rating'],rd[1]['price'],rd[1]['eta_minutes'])):
+                                    base=d['name'].split(' (')[0].lower()
+                                    if base in seen or (f.get('dessert') and base in DESSERTS):continue
+                                    seen.add(base);alternatives.append({'dish':d,'restaurant':r['name'],'quantity':qty})
+                                    if len(alternatives)==3:break
+                                if alternatives:
+                                    limits={k:f[k] for k in ('max_eta','min_spice','max_spice','diet','allergens') if k in f}
+                                    limits.update(budget=budget,quantity=qty)
+                                    state['alternative_offer']={'ids':[m['dish']['id'] for m in alternatives],'limits':limits}
+                                    state.pop('suggestion_limits',None)
+                                    lines='\n'.join(f"{qty} × {m['dish']['name']} · {m['restaurant']} · ₹{m['dish']['price']*qty:,} total" for m in alternatives)
+                                    return await reply(note+' Nothing has been added or ordered. Select an alternative if you want a new preview.\n'+lines,'no_match',picks=alternatives)
+                                # A separate, clearly over-budget proposal is never a pick.
+                                # Only offer it with an explicitly stated new budget and dish ID.
+                                if f.get('dessert') and f.get('budget') and p.budget>remaining//qty:
+                                    wider=await call('search_restaurants',**{**fallback,'max_price':p.budget})
+                                    eligible=[(r,d) for r in wider['restaurants'] for d in r['dishes'] if d['name'].split(' (')[0].lower() not in DESSERTS]
+                                    if eligible:
+                                        r,d=min(eligible,key=lambda rd:(rd[1]['price'],-rd[1]['rating'],rd[1]['eta_minutes']))
+                                        total=d['price']*qty
+                                        if total>budget:
+                                            limits={k:f[k] for k in ('max_eta','min_spice','max_spice','diet','allergens') if k in f}
+                                            limits.update(budget=budget,quantity=qty)
+                                            state['alternative_offer']={'ids':[d['id']],'limits':limits,'minimum_budget':total}
+                                            state.pop('suggestion_limits',None)
+                                            return await reply(f"I couldn't find a matching dessert or savoury option under ₹{budget:,} in {p.city}. The lowest-priced eligible savoury option I found is {qty} × {d['name']} at ₹{total:,} from {r['name']}. That is over budget. If you'd like to change your budget and choose this instead, say: Order dish {d['id']} under ₹{total:,}. Nothing has been added or ordered.",'no_match',budget_option={'dish':d,'restaurant':r['name'],'quantity':qty,'total':total})
+                        return await reply("I couldn't find a matching dish from an open restaurant within those preferences. I won't change your restrictions. Would you like to try a different dish or adjust your budget?",'no_match')
                     if args.get('sort_by')=='distance':key=lambda rd:(rd[0]['distance_km'],-rd[1]['rating'],rd[1]['price'])
                     elif args.get('sort_by')=='bestsellers':key=lambda rd:(-rd[1]['simulated_sales'],-rd[1]['rating'],rd[1]['price'])
                     elif args.get('sort_by')=='rating':key=lambda rd:(-rd[0]['rating'],-rd[1]['rating'],rd[1]['price'])
+                    elif args.get('sort_by')=='lowest_rating':key=lambda rd:(rd[0]['rating'],-rd[1]['rating'],rd[1]['price'])
+                    elif args.get('sort_by')=='fastest':key=lambda rd:(rd[1]['eta_minutes'],-rd[1]['rating'],rd[1]['price'])
+                    elif args.get('sort_by')=='slowest':key=lambda rd:(-rd[0]['eta_minutes'],rd[1]['eta_minutes'],-rd[1]['rating'],rd[1]['price'])
                     else:key=lambda rd:(-rd[1]['rating'],rd[1]['price'],rd[1]['eta_minutes'])
                     r,d=sorted(found,key=key)[0]
                     menu=await call('get_menu',restaurant_id=r['id'])
@@ -309,5 +419,6 @@ async def run(uid,token,text,emit):
                         elif cart['total']+d['price']*qty>budget and 'budget' in f:return await reply('Adding that would exceed your stated budget. Should I replace the cart instead?','clarify')
                         await call('add_to_cart',dish_id=d['id'],quantity=qty,**rules)
                     state['constraints']=f
+                    state.pop('alternative_offer',None)
                     return await preview()
                 except c.DomainError as e:return await reply(str(e),'error')

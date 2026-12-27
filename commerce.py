@@ -8,7 +8,7 @@ DATA=BASE/'data'
 RESTAURANTS={r['id']:r for r in json.loads((DATA/'restaurants.json').read_text())}
 DISHES={d['id']:d for d in json.loads((DATA/'dishes.json').read_text())}
 CITIES={'Bengaluru':(12.9716,77.5946),'Mumbai':(19.076,72.8777),'Delhi':(28.6139,77.209),'Hyderabad':(17.385,78.4867),'Chennai':(13.0827,80.2707),'Pune':(18.5204,73.8567)}
-SortBy=Literal["rating","distance","bestsellers"]
+SortBy=Literal["rating","distance","bestsellers","lowest_rating","fastest","slowest"]
 Diet=Literal['veg','jain','eggetarian','nonveg']
 class DomainError(Exception): pass
 class Profile(BaseModel):
@@ -24,11 +24,14 @@ class Dish(BaseModel):
     id:str; restaurant_id:str; name:str; veg_type:str; jain_friendly:bool; spice_level:int
     allergens:list[str]; price:int; prep_minutes:int; rating:float; eta_minutes:int
     simulated_sales:int=0
+    calories_kcal:int|None=None  # No nutrition/portion data supplied in the seed.
 class Restaurant(BaseModel):
     id:str; name:str; city:str; cuisine:str; rating:float; is_open:bool; price_band:int
     eta_minutes:int; dishes:list[Dish]; open_hours:str
     distance_km:float=0.0
     distance_basis:Literal["profile_coordinates","city_centre"]="city_centre"
+    customer_rating:float|None=None
+    review_count:int=0
 class SearchResult(BaseModel):
     restaurants:list[Restaurant]
 class MenuResult(BaseModel):
@@ -51,7 +54,9 @@ def init():
         CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE,password TEXT,token TEXT UNIQUE,profile TEXT,cart TEXT DEFAULT '{}',revision INTEGER DEFAULT 0,cart_rules TEXT DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id TEXT,revision INTEGER,expires REAL,used INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,cart TEXT,address TEXT,placed REAL,cancelled INTEGER DEFAULT 0);
-        CREATE INDEX IF NOT EXISTS orders_owner ON orders(user_id);""")
+        CREATE INDEX IF NOT EXISTS orders_owner ON orders(user_id);
+        CREATE TABLE IF NOT EXISTS restaurant_reviews(user_id TEXT NOT NULL,order_id TEXT NOT NULL,restaurant_id TEXT NOT NULL,stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5),comment TEXT NOT NULL,updated REAL NOT NULL,PRIMARY KEY(user_id,order_id,restaurant_id));
+        CREATE INDEX IF NOT EXISTS reviews_restaurant ON restaurant_reviews(restaurant_id);""")
         if 'cart_rules' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
             c.execute("ALTER TABLE users ADD COLUMN cart_rules TEXT DEFAULT '{}'")
 def password_hash(p,salt=None):
@@ -125,17 +130,23 @@ def simulated_sales():
                 counts[did]=counts.get(did,0)+line['quantity']
     return counts
 def rank_dishes(ds,sort_by):
+    if sort_by in ('fastest','slowest'):
+        return sorted(ds,key=lambda d:(d.eta_minutes,-d.rating,d.price,d.id))
     return sorted(ds,key=lambda d:((-d.simulated_sales if sort_by=='bestsellers' else 0),-d.rating,d.price,d.eta_minutes,d.id))
 def dish(d,p,sales=None):
     return Dish(**{**d,'allergens':sorted(actual_allergens(d))},eta_minutes=eta(d,p),simulated_sales=(sales or {}).get(d['id'],0))
-def restaurant(r,ds,p):
-    return Restaurant(**{k:r[k] for k in ('id','name','city','cuisine','rating','is_open','price_band','open_hours')},eta_minutes=min((d.eta_minutes for d in ds),default=0),dishes=ds,distance_km=round(distance(r,p),2),distance_basis='profile_coordinates' if p.lat is not None and p.lng is not None else 'city_centre')
+def review_stats():
+    with db() as conn:
+        return {row['restaurant_id']:(round(row['avg_stars'],2),row['n']) for row in conn.execute('SELECT restaurant_id,AVG(stars) avg_stars,COUNT(*) n FROM restaurant_reviews GROUP BY restaurant_id')}
+def restaurant(r,ds,p,stats=None):
+    rating,count=(stats or {}).get(r['id'],(None,0))
+    return Restaurant(customer_rating=rating,review_count=count,**{k:r[k] for k in ('id','name','city','cuisine','rating','is_open','price_band','open_hours')},eta_minutes=min((d.eta_minutes for d in ds),default=0),dishes=ds,distance_km=round(distance(r,p),2),distance_basis='profile_coordinates' if p.lat is not None and p.lng is not None else 'city_centre')
 def search(uid,cuisine=None,query=None,city=None,diet=None,veg=None,max_price=None,min_rating=None,max_eta=None,max_spice=None,min_spice=None,allergens=None,limit=30,sort_by:SortBy="rating"):
     p=profile(uid)
     if city and city.lower()!=p.city.lower():return SearchResult(restaurants=[])
     if veg is True and diet!='jain': diet='veg'
     if max_price is None:max_price=p.budget
-    rs=[]; sales=simulated_sales() if sort_by=='bestsellers' else {}
+    rs=[]; sales=simulated_sales() if sort_by=='bestsellers' else {}; stats=review_stats()
     for r in RESTAURANTS.values():
         if not r['is_open'] or r['city']!=p.city or (cuisine and cuisine.lower() not in r['cuisine'].lower()) or (min_rating is not None and r['rating']<min_rating):continue
         ds=[]
@@ -147,9 +158,12 @@ def search(uid,cuisine=None,query=None,city=None,diet=None,veg=None,max_price=No
             if min_spice is not None and d['spice_level']<min_spice:continue
             if max_spice is not None and d['spice_level']>max_spice:continue
             ds.append(dish(d,p,sales))
-        if ds:rs.append(restaurant(r,rank_dishes(ds,sort_by),p))
+        if ds:rs.append(restaurant(r,rank_dishes(ds,sort_by),p,stats))
     def sort_key(r):
         if sort_by=='distance':return (distance(RESTAURANTS[r.id],p),-r.rating,r.id)
+        if sort_by=='lowest_rating':return (r.rating,r.eta_minutes,r.id)
+        if sort_by=='fastest':return (r.eta_minutes,-r.rating,r.id)
+        if sort_by=='slowest':return (-r.eta_minutes,-r.rating,r.id)
         if sort_by=='bestsellers':return (-max(d.simulated_sales for d in r.dishes),-r.rating,r.eta_minutes,r.id)
         return (-r.rating,r.eta_minutes,r.id)
     return SearchResult(restaurants=sorted(rs,key=sort_key)[:limit])
@@ -158,7 +172,7 @@ def menu(uid,rid):
     if not r or r['city']!=p.city:raise DomainError('Restaurant not available in your city.')
     sales=simulated_sales()
     ds=[dish(d,p,sales) for d in DISHES.values() if d['restaurant_id']==rid and compatible(d,p)]
-    return MenuResult(restaurant=restaurant(r,ds,p),dishes=rank_dishes(ds,"bestsellers"))
+    return MenuResult(restaurant=restaurant(r,ds,p,review_stats()),dishes=rank_dishes(ds,"bestsellers"))
 def check(d,p):
     if not d:raise DomainError('Unknown dish.')
     r=RESTAURANTS[d['restaurant_id']]

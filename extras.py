@@ -110,3 +110,33 @@ def transfer(uid,code):
         db.execute('UPDATE users SET cart=?,cart_rules=?,revision=revision+1 WHERE id=?',(json.dumps(dict(merged)),json.dumps(rules),uid))
         db.execute("UPDATE meal_groups SET state='IMPORTED' WHERE code=?",(code,))
         return c.makecart(*c.user(db,uid))
+
+def reviews(uid,rid):
+    with c.db() as db:
+        _,p=c.user(db,uid)
+        r=c.RESTAURANTS.get(rid)
+        if not r or r['city']!=p.city:raise c.DomainError('Restaurant not available in your city.')
+        stats=db.execute('SELECT AVG(stars) avg_stars,COUNT(*) n FROM restaurant_reviews WHERE restaurant_id=?',(rid,)).fetchone()
+        rows=db.execute('SELECT stars,comment,updated FROM restaurant_reviews WHERE restaurant_id=? ORDER BY updated DESC LIMIT 20',(rid,)).fetchall()
+        return {'restaurant_id':rid,'catalogue_rating':r['rating'],'customer_rating':round(stats['avg_stars'],2) if stats['n'] else None,'review_count':stats['n'],'reviews':[{'stars':i['stars'],'comment':i['comment'],'updated':i['updated']} for i in rows]}
+
+def submit_review(uid,order_id,rid,stars,comment):
+    # Only a completed, owned simulated order qualifies; never trust a client-supplied user identity.
+    with c.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        order=db.execute('SELECT * FROM orders WHERE id=? AND user_id=?',(order_id,uid)).fetchone()
+        if not order or c.order_obj(order).status!='DELIVERED':raise c.DomainError('Only your own delivered order can be reviewed.')
+        if not any(i['dish']['restaurant_id']==rid for i in json.loads(order['cart'])['items']):raise c.DomainError('This restaurant was not part of that order.')
+        db.execute('INSERT INTO restaurant_reviews VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,order_id,restaurant_id) DO UPDATE SET stars=excluded.stars,comment=excluded.comment,updated=excluded.updated',(uid,order_id,rid,stars,comment.strip(),time.time()))
+    return {'stars':stars,'restaurant_id':rid,'saved':True}
+
+def reviewable_orders(uid):
+    with c.db() as db:
+        orders=db.execute('SELECT * FROM orders WHERE user_id=? AND cancelled=0 ORDER BY placed DESC LIMIT 50',(uid,)).fetchall()
+        result=[]
+        for o in orders:
+            if c.order_obj(o).status!='DELIVERED':continue
+            for rid in sorted({i['dish']['restaurant_id'] for i in json.loads(o['cart'])['items']}):
+                old=db.execute('SELECT stars,comment FROM restaurant_reviews WHERE user_id=? AND order_id=? AND restaurant_id=?',(uid,o['id'],rid)).fetchone()
+                result.append({'order_id':o['id'],'restaurant_id':rid,'restaurant_name':c.RESTAURANTS[rid]['name'],'stars':old['stars'] if old else None,'comment':old['comment'] if old else ''})
+        return result
