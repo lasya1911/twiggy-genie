@@ -409,3 +409,6 @@ The eval script explicitly simulates the user's restaurant selection when offere
 Run `python tests/restaurant_first.py` against a disposable local server and `node tests/restaurant_first_ui.js` for the actual frontend choice-button handler. The earlier regressions' test drivers now explicitly select the recommended option where necessary to exercise the original post-selection assertions. Optional browser smoke test: `ALLOW_DISPOSABLE_DB_TEST=1 python tests/restaurant_first_browser.py` with Playwright and an installed Chromium executable. The attempted browser run in the local environment could not launch Chromium because its executable was missing. Frontend syntax and Node choice-handler tests passed; the latest actual visual browser walkthrough is pending.
 
 The restaurant-first integration regression also passed on a disposable PostgreSQL 16.2 database initialized with UTF-8 encoding (as used by managed PostgreSQL services). Earlier temporary local fixture connection/SQL_ASCII setup issues were corrected before this successful run. Hosted Neon has not been modified.
+
+### Weather provider resilience
+Added optional WeatherAPI.com provider with Open-Meteo fallback, validated timestamps and temperature, bounded requests, and credential-safe diagnostic logging. The live provider must still be verified after deployment.

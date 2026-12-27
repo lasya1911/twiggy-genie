@@ -25,7 +25,26 @@ async def unit():
         assert set(req.url.params)=={'latitude','longitude','current','timezone','temperature_unit'}
         assert 'authorization' not in req.headers
         return httpx.Response(200,json=sample)
+    key_before=os.environ.pop('WEATHER_API_KEY',None)
     assert (await w.fetch('Bengaluru',httpx.MockTransport(request))).temperature==32.4
+    try:
+        os.environ['WEATHER_API_KEY']='fixture-test-key'
+        wp={'current':{'temp_c':32.4,'condition':{'code':1000},'last_updated_epoch':int(datetime.now(timezone.utc).timestamp())}}
+        def alt(req):
+            assert req.url.host=='api.weatherapi.com' and req.url.params['key']=='fixture-test-key'
+            assert req.url.params['q']==','.join(map(str,c.CITIES['Bengaluru']))
+            assert set(req.url.params)=={'key','q','aqi'}
+            return httpx.Response(200,json=wp)
+        assert (await w.fetch('Bengaluru',httpx.MockTransport(alt))).label=='clear'
+        def fallback(req):
+            if req.url.host=='api.weatherapi.com':return httpx.Response(503)
+            assert 'key' not in req.url.params
+            return request(req)
+        assert (await w.fetch('Bengaluru',httpx.MockTransport(fallback))).temperature==32.4
+        assert w.parse_weatherapi({'current':{**wp['current'],'condition':{'code':1183}}}).label=='rain or showers'
+    finally:
+        os.environ.pop('WEATHER_API_KEY',None)
+        if key_before is not None:os.environ['WEATHER_API_KEY']=key_before
     original=w.fetch;calls=[]
     async def fail(city):calls.append(city);raise httpx.ConnectError('fixture unavailable')
     w.fetch=fail

@@ -1,6 +1,8 @@
 """Optional city-centre weather for discovery; never part of checkout safety rules."""
 import asyncio
 import math
+import os
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
@@ -9,6 +11,15 @@ import httpx
 from commerce import CITIES
 
 URL = 'https://api.open-meteo.com/v1/forecast'
+WEATHERAPI_URL = 'https://api.weatherapi.com/v1/current.json'
+logger = logging.getLogger(__name__)
+PROVIDER_CODES = {1000:0, 1003:2, 1006:3, 1009:3, 1030:45, 1135:45, 1147:48}
+for code in (1063,1072,1150,1153,1168,1171,1180,1183,1186,1189,1192,1195,1198,1201,1204,1207,1240,1243,1246,1249,1252):
+    PROVIDER_CODES[code] = 61
+for code in (1066,1069,1114,1117,1210,1213,1216,1219,1222,1225,1237,1255,1258,1261,1264):
+    PROVIDER_CODES[code] = 71
+for code in (1087,1273,1276,1279,1282):
+    PROVIDER_CODES[code] = 95
 RAIN = {51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99}
 CODES = {0,1,2,3,45,48,71,73,75,77,85,86} | RAIN
 CACHE = {}  # six fixed keys, no user information
@@ -44,16 +55,43 @@ def parse_current(payload, now=None):
     return Weather(float(temp), code, stamp.astimezone(timezone.utc).isoformat())
 
 
+def parse_weatherapi(payload, now=None):
+    current = payload['current']
+    epoch = current['last_updated_epoch']
+    code = current['condition']['code']
+    if type(epoch) is not int or type(code) is not int:
+        raise ValueError('Invalid WeatherAPI observation')
+    stamp = datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+    return parse_current({'current': {
+        'temperature_2m': current['temp_c'],
+        'weather_code': PROVIDER_CODES[code],
+        'time': stamp,
+    }}, now=now)
+
+
 async def fetch(city, transport=None):
-    # Coordinates come exclusively from the public city-centre catalogue map.
-    # No location permission, user ID, delivery address, token or allergies leave the app.
+    # Only fixed public city-centre coordinates leave this app.
     lat, lon = CITIES[city]
-    async with httpx.AsyncClient(timeout=2.5,follow_redirects=False,trust_env=False,transport=transport) as client:
-        async def request():
-            response = await client.get(URL, params={'latitude':lat,'longitude':lon,'current':'temperature_2m,weather_code','timezone':'UTC','temperature_unit':'celsius'})
-            response.raise_for_status()
-            return parse_current(response.json())
-        return await asyncio.wait_for(request(),timeout=3)
+    key = os.getenv('WEATHER_API_KEY', '').strip()
+    providers = []
+    if key:
+        providers.append(('WeatherAPI', WEATHERAPI_URL,
+                          {'key':key,'q':f'{lat},{lon}','aqi':'no'}, parse_weatherapi))
+    providers.append(('Open-Meteo', URL,
+                      {'latitude':lat,'longitude':lon,'current':'temperature_2m,weather_code',
+                       'timezone':'UTC','temperature_unit':'celsius'}, parse_current))
+    async with httpx.AsyncClient(timeout=4.5,follow_redirects=False,trust_env=False,transport=transport) as client:
+        for name, url, params, parser in providers:
+            async def request():
+                response = await client.get(url, params=params)
+                response.raise_for_status()
+                return parser(response.json())
+            try:
+                return await asyncio.wait_for(request(), timeout=5)
+            except (httpx.HTTPError, asyncio.TimeoutError, ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
+                # Never log exception text or request URLs: WeatherAPI keys are query parameters.
+                logger.warning('Weather lookup failed: %s (%s)', name, type(exc).__name__)
+        raise ValueError('Weather providers unavailable')
 
 
 async def current_weather(city):

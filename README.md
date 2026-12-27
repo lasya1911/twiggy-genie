@@ -37,11 +37,11 @@ Voice support depends on a compatible browser and microphone permissions. The pa
 
 ### Weather-based recommendations
 
-Choose **Weather picks** on the welcome screen, select **Weather-based suggestions** in the chat topic menu, or ask “Recommend food based on the weather under ₹300”. Genie uses [Open-Meteo](https://open-meteo.com/) current model-based temperature and weather conditions for the selected city's centre. The non-commercial demo does not need another API key. Only fixed public city-centre coordinates are sent, not precise location, account data, allergies or the bearer token.
+Choose **Weather picks** on the welcome screen, select **Weather-based suggestions** in the chat topic menu, or ask “Recommend food based on the weather under ₹300”. Genie uses [WeatherAPI](https://www.weatherapi.com/) when the optional server-side WEATHER_API_KEY is configured, otherwise [Open-Meteo](https://open-meteo.com/). If WeatherAPI fails, Open-Meteo is tried. Both use the selected city centre. Only fixed public city-centre coordinates are sent, not precise location, account data, allergies or the bearer token.
 
-Rain and cool weather favour comfort-food options; hot weather favours lighter options. This is meal inspiration, not nutritional advice. All recommendations are drawn from the same MCP-filtered catalogue, honour restrictions and stay read-only until a dish is chosen. A fresh preview and confirmation are still required. Weather does not change simulated delivery ETAs. A three-second request deadline, ten-minute success cache and one-minute failure cache keep the lookup bounded. When weather is unavailable or malformed, Genie explicitly says so and falls back to existing time-of-day suggestions; it never fabricates current conditions. Weather availability on the deployed host is not guaranteed.
+Rain and cool weather favour comfort-food options; hot weather favours lighter options. This is meal inspiration, not nutritional advice. All recommendations are drawn from the same MCP-filtered catalogue, honour restrictions and stay read-only until a dish is chosen. A fresh preview and confirmation are still required. Weather does not change simulated delivery ETAs. A five-second deadline per provider, ten-minute success cache and one-minute failure cache keep the lookup bounded. When weather is unavailable or malformed, Genie explicitly says so and falls back to existing time-of-day suggestions; it never fabricates current conditions. Weather availability on the deployed host is not guaranteed.
 
-Weather provider unit tests and isolated HTTP/MCP integration tests use simulated rainy, hot and unavailable conditions. Actual provider access was not confirmed from the development environment; check the live Weather picks button after deployment. The screenshot above depicts the earlier interface, before this additional shortcut.
+Weather provider unit tests and isolated HTTP/MCP integration tests use simulated rainy, hot and unavailable conditions. The live Open-Meteo request previously used the time-based fallback. WeatherAPI parsing and fallback are tested with mocked responses; actual WeatherAPI access must be verified after deployment. The screenshot above depicts the earlier interface, before this additional shortcut.
 
 ## Architecture
 
@@ -88,6 +88,7 @@ See [`.env.example`](.env.example). Supply values through your shell, deployment
 
 | Variable | Purpose |
 |---|---|
+| WEATHER_API_KEY | Optional WeatherAPI.com key; keep in server environment only |
 | DATABASE_URL | Optional managed PostgreSQL URL; blank uses SQLite |
 | TWIGGY_DB | Optional local SQLite file path |
 | LLM_API_KEY | Optional model API key |
