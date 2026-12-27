@@ -65,6 +65,41 @@ def restaurant_listing(text):
 
 def restaurant_mentions(text):
     return [r for r in c.RESTAURANTS.values() if re.search(r'(?<!\w)'+re.escape(r['name'].lower())+r'(?!\w)',text) or re.search(r'\b'+r['id'].lower()+r'\b',text)]
+def exclusion_list(text):
+    """Extract coordinated ingredient exclusions, including unknown categories.
+    Stop at a new meal/action/budget clause rather than treating it as an ingredient.
+    Unknown ingredient names are preserved so the commerce layer fails closed.
+    """
+    intro = re.compile(r"\b(?:allergic\s+to|allerg(?:y|ies)\s*(?:to|:)|intolerant\s+to|intolerance\s*(?:to|:)|cannot eat|can't eat|cannot have|can't have|don't eat|must avoid|unable to eat|without|avoid|no(?!\s+(?:more than|less than|higher than|need\b|thanks\b|thank\b|problem\b|preference\b|restrictions?\b|allergies\b|order\b)))\s+", re.I)
+    stop = re.compile(r"[.!?;]|\b(?:under|below|within|not more than|no more than|at most|up to|budget|order|add|get me|bring|find|show|please|i am|i'm|i have|i want|i need|i'm|veg hoon|vegetarian hoon|we are|we want|for lunch|for dinner|from|in my|in the|in this|in that|in \d|arrives?|delivery|that is|that are|which is|which are|but|with)\b|\b\d+\s*(?:minutes?|mins?|rupees)\b|₹",re.I)
+    keys=set()
+    for match in intro.finditer(text):
+        part=stop.split(text[match.end():],maxsplit=1)[0]
+        for item in re.split(r"\s*(?:,|/|&|\band\b|\bor\b|\bplus\b)\s*",part):
+            item=re.sub(r"^(?:(?:any|both|either|the|also|all|no|without|avoid)\s+)+","",item.strip())
+            item=re.sub(r"\s+(?:at all|whatsoever|if possible)$","",item.strip()).strip(" ,:-")
+            if not item or item in ('more than','less than','thanks','not now'):continue
+            # Existing profile normalization handles common spelling and ingredient aliases.
+            keys.update(c.allergen_keys([item]))
+    suffix=re.compile(r"([a-z][a-z ,&/-]{0,100})\s+(?:allergies|allergy|intolerance)\b",re.I)
+    for match in suffix.finditer(text):
+        candidate=re.split(r"\b(?:i have|i've got|with|my)\s+",match[1])[-1]
+        items=[re.sub(r"^(?:a |an )","",item.strip()) for item in re.split(r"\s*(?:,|&|\band\b|\bor\b)\s*",candidate)]
+        items=[item for item in items if item and item not in ('a','an') and not re.search(r"\b(?:order|show|list|get me|add|want|need)\b",item)]
+        if len(items)>1:keys.update(c.allergen_keys(items))
+    return keys
+
+def stated_cities(text):
+    # A named city is a delivery choice unless it is used only as a food style.
+    aliases={**{city.lower():city for city in c.CITIES},'bangalore':'Bengaluru','bombay':'Mumbai','madras':'Chennai','new delhi':'Delhi'}
+    return {city for name,city in aliases.items() if re.search(r'\b'+re.escape(name)+r'\b(?!\s+(?:style|cuisine))',text)}
+
+def dish_inquiry(text, stated):
+    """Informational dish/price questions are read-only, never implicit orders."""
+    if re.search(r'\b(?:how much|what(?: is| are|\'s)? (?:the )?(?:price|cost)|price of|cost of|show (?:me )?(?:prices?|costs?)|list (?:the )?prices?)\b',text):return True
+    if re.search(r'\b(?:order|add|swap|buy|place|remove|checkout)\b',text):return False
+    return bool((stated.get('query') or stated.get('cuisine') or stated.get('dessert')) and not re.search(r'\b(?:restaurants?|menu)\b',text) and re.search(r'^(?:please\s+)?(?:show|list|browse|what|which|is|are|do you have)\b',text))
+
 def parse(text):
     t=words(text); f={}
     matches=restaurant_mentions(t)
@@ -74,7 +109,7 @@ def parse(text):
         f['restaurant']=r['name'];f['restaurant_id']=r['id']
         food_text=re.sub(r'(?<!\w)'+re.escape(r['name'].lower())+r'(?!\w)|\b'+r['id'].lower()+r'\b',' ',t)
 
-    price=re.search(r'(?:under|below|less than|within|budget(?:\s+(?:of|is|is only))?|up to|max(?:imum)?|no more than|at most|only have|can spend(?: up to)?|(?:for|around)\s*(?=₹|rs\.?|inr))\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)(?![\d,]|\s*(?:minutes?|mins?)\b)',t)
+    price=re.search(r'(?:under|below|less than|within|budget(?:\s+(?:of|is|is only))?|up to|max(?:imum)?|no more than|not more than|not over|no higher than|at most|only have|can spend(?: up to)?|(?:for|around)\s*(?=₹|rs\.?|inr))\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)(?![\d,]|\s*(?:minutes?|mins?)\b)',t)
     if price:f['budget']=int(price[1].replace(',',''))
     mins=re.search(r'(\d+)\s*(?:minutes?|mins?)',t)
     if mins:f['max_eta']=int(mins[1])
@@ -85,14 +120,12 @@ def parse(text):
     elif 'eggetarian' in t:f['diet']='eggetarian'
     elif 'vegetarian' in t or re.search(r'\bveg\b',t):f['diet']='veg'
     exclusion=r"(?:no|without|avoid|allergic to|allergy to|allergies to|intolerant to|cannot eat|can't eat|cannot have|can't have|don't eat|must avoid|unable to eat)"
-    patterns={'peanut':r'peanuts?|groundnuts?', 'dairy':r'dairy|milk|lactose', 'gluten':r'gluten|wheat', 'soy':r'soy|soya', 'egg':r'eggs?', 'tree_nut':r'tree nuts?|nuts?|almonds?|cashews?|walnuts?|pistachios?', 'shellfish':r'shellfish|prawns?|shrimp'}
+    patterns={'peanut':r'peanuts?|groundnuts?', 'dairy':r'dairy|milk|lactose', 'gluten':r'gluten|wheat', 'soy':r'soy|soya', 'egg':r'eggs?', 'tree_nut':r'tree nuts?|nuts?|almonds?|cashews?|walnuts?|pistachios?|hazelnuts?', 'shellfish':r'shellfish|prawns?|shrimps?|crab|lobster'}
     f['allergens']=[]
     for allergen,pattern in patterns.items():
         if re.search(r'\b'+exclusion+r'\s+(?:any )?(?:'+pattern+r')\b|\b(?:'+pattern+r')(?:[- ]free|\s+(?:allerg(?:y|ies)|intolerance|are not safe|is not safe|are unsafe|is unsafe))\b',t):
             f['allergens'].append(allergen)
-    for group in re.findall(r'\b'+exclusion+r'\s+([a-z ,]+)',t):
-        for allergen,pattern in patterns.items():
-            if re.search(r'\b(?:'+pattern+r')\b',group) and allergen not in f['allergens']:f['allergens'].append(allergen)
+    f['allergens']=sorted(set(f['allergens'])|exclusion_list(t))
     # Unqualified nut exclusions conservatively cover both peanuts and tree nuts.
     if re.search(r'\b'+exclusion+r'\s+(?:any )?nuts?\b|\bnuts?[- ](?:free|allerg(?:y|ies))\b',t):
         if 'peanut' not in f['allergens']:f['allergens'].append('peanut')
@@ -209,6 +242,9 @@ async def run(uid,token,text,emit):
                         return await reply("Understood. I won't make any changes or place an order.")
                     if hindi and re.search(r'\b(?:nahi|nahin|mat)\b',t):
                         return await reply('Please clarify the restriction or action before I change anything.','clarify')
+                    cities=stated_cities(t)
+                    if any(city!=p.city for city in cities):
+                        return await reply(f"Your delivery city is {p.city}, but you mentioned "+', '.join(sorted(cities-{p.city}))+". Please update your delivery city in your profile first. Nothing was added.",'clarify')
                     if re.search(r'\b(track|where is|status)\b',t):
                         order=await call('track_order')
                         return await reply(f"Your order is {order['status'].replace('_',' ').lower()}.",'tracking',order=order)
@@ -219,11 +255,11 @@ async def run(uid,token,text,emit):
                             return await reply('Do you want me to cancel your latest placed order? You can say cancel my order.','clarify')
                         order=await call('track_order');order=await call('cancel_order',order_id=order['order_id'])
                         return await reply('Your order is cancelled.','cancelled',order=order)
+                    unknown=c.allergen_keys(state.get('allergens',[]))-c.KNOWN_ALLERGENS
+                    if unknown:
+                        labels=', '.join(x.replace('_',' ') for x in sorted(unknown))
+                        return await reply(f"I can't verify {labels} from the supplied ingredient/allergen data. I won't add or order anything that I can't check. Nothing was changed.",'refused')
                     if restaurant_listing(t) and discovery_sort(t) is None:
-                        cities=[city for city in c.CITIES if re.search(r'\b'+re.escape(city.lower())+r'\b',t)]
-                        if re.search(r'\bbangalore\b',t) and 'Bengaluru' not in cities:cities.append('Bengaluru')
-                        if any(city!=p.city for city in cities):
-                            return await reply(f"Your delivery city is {p.city}. Change the city in your profile to browse another city's restaurants. Nothing was added.",'clarify')
                         exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
                         priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
                         diet=max(stated.get('diet','nonveg'),state.get('diet','nonveg'),key=priority.get)
@@ -237,8 +273,28 @@ async def run(uid,token,text,emit):
                         if not results:return await reply(f"No open restaurants in {p.city} match your dietary preferences and ₹{cap} per-dish budget. Nothing was added.",'no_match')
                         lines=[f"{r['name']} ({r['id']}) · {r['cuisine']} · ★ {r['rating']:.1f} · from {r['eta_minutes']} min" for r in results]
                         return await reply(f"Here are {len(results)} open restaurants in {p.city} with dishes matching your preferences and ₹{cap} per-dish budget:\n"+'\n'.join(lines)+"\nChoose any restaurant to view its menu. Nothing has been added.",'discovery',restaurants=results)
+                    if dish_inquiry(t,stated) and not re.search(r'\b(?:my cart|my order|cart total|order total)\b',t):
+                        if not any(k in stated for k in ('query','restaurant','cuisine','dessert')):
+                            return await reply('Which dish or restaurant would you like prices for? Nothing was added.','clarify')
+                        priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                        diet=max(stated.get('diet','nonveg'),state.get('diet','nonveg'),key=priority.get)
+                        state['diet']=diet
+                        exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
+                        cap=stated.get('budget',p.budget)
+                        args={k:stated[k] for k in ('cuisine','max_eta','min_spice','max_spice') if k in stated}
+                        if stated.get('dessert'):args['cuisine']='desserts'
+                        if stated.get('restaurant'):args['query']=stated['restaurant']
+                        elif stated.get('query'):args['query']=stated['query']
+                        results=(await call('search_restaurants',city=p.city,max_price=cap,diet=diet,allergens=exclusions,limit=50,**args))['restaurants']
+                        options=[(r,d) for r in results for d in r['dishes'] if (not stated.get('restaurant_id') or r['id']==stated['restaurant_id']) and (not stated.get('restaurant') or stated['restaurant'].lower() in r['name'].lower()) and (not stated.get('query') or stated['query'] in d['name'].lower())]
+                        if not options:return await reply(f"No matching dishes in {p.city} within your preferences and ₹{cap} per-dish budget. Nothing was added.",'no_match')
+                        options=sorted(options,key=lambda rd:(rd[1]['price'],-rd[1]['rating'],rd[1]['eta_minutes']))[:6]
+                        picks=[{'dish':d,'restaurant':r['name']} for r,d in options]
+                        state['alternative_offer']={'ids':[d['id'] for r,d in options],'limits':{**{k:stated[k] for k in ('max_eta','min_spice','max_spice') if k in stated},'diet':diet,'allergens':exclusions,'budget':cap,'quantity':1}}
+                        lines=[f"{d['name']} · {r['name']} · ₹{d['price']} · {d['eta_minutes']} min" for r,d in options]
+                        return await reply(f"Here are matching dishes in {p.city}, up to ₹{cap} per dish:\n"+'\n'.join(lines)+"\nNothing has been added. Choose a dish if you want a cart preview.",'discovery',picks=picks)
                     cart=await call('view_cart')
-                    if t in ('cart','view cart','show cart'):return await reply('Here is your cart.')
+                    if t in ('cart','view cart','show cart') or (dish_inquiry(t,stated) and re.search(r'\b(?:my cart|cart total)\b',t)):return await reply('Here is your cart.')
                     if re.search(r'\b(?:calories|calorie|kcal|nutrition|nutritional)\b',t):
                         return await reply('The supplied catalogue has no calories, portion weights or nutrition values. I cannot verify calorie counts or filter by them. Would you like to search by cuisine, price or another available preference?','clarify')
                     if t in ('review my cart','review cart','preview order','checkout'):return await preview()

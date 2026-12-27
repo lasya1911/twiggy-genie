@@ -112,9 +112,11 @@ def norm(x):
 def allergen_keys(values):
     keys=set()
     for value in values:
-        key=norm(value)
-        if key in ('nut','nuts','all_nuts'):keys.update(('peanut','tree_nut'))
-        elif key:keys.add(key)
+        # A compound entry from a profile or MCP client must not hide an allergen.
+        for component in re.split(r'[,;/&]|\band\b|\bor\b',value,flags=re.I):
+            key=norm(component)
+            if key in ('nut','nuts','all_nuts'):keys.update(('peanut','tree_nut'))
+            elif key:keys.add(key)
     return keys
 def actual_allergens(d):
     a={norm(x) for x in d['allergens']}; n=d['name'].lower()

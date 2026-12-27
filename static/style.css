@@ -56,3 +56,41 @@ label{display:block;font-size:12px;font-weight:650;margin-bottom:13px}label inpu
 @media(max-width:760px){.shell{display:flex;flex-direction:column}.rail{height:auto;position:static;padding:9px 14px;flex-direction:row;align-items:center;gap:12px;overflow:visible}.brand{margin:0;font-size:27px}.brand small,.rail-title,.safe,.nav,.new,.account small{display:none}.rail-bottom{margin:0 0 0 auto}.account{padding:0}.account .avatar{display:none}main{height:82dvh;min-height:510px}header{padding:12px 14px;min-height:0;flex-wrap:wrap;gap:6px}header>div:first-child{flex:1 1 100%}h1{font-size:21px}.explore-open{margin:0;font-size:11px;padding:7px 8px}.location{margin-left:auto;padding:7px;font-size:11px}.conversation{padding:14px 12px}.welcome{margin:0 auto}.welcome-hero{min-height:0;padding:22px 18px}.hero-copy{max-width:90%}.hero-copy h2{font-size:36px}.hero-copy>p:last-child{font-size:12px;margin-top:12px}.hero-art{right:-125px;bottom:-75px;opacity:.28}.welcome-heading{margin:16px 0 9px}.welcome-heading h3{font-size:14px}.prompts{gap:8px}.prompts button{padding:9px 7px;gap:7px}.prompts button>span:nth-child(2){font-size:12px}.prompts small{font-size:10px}.prompt-id{height:28px;width:5px}.bonus-shortcuts{gap:5px;margin-top:9px}.bonus-shortcuts button{padding:5px 9px;font-size:11px}.composer-wrap{padding:9px 12px}.topic-bar{gap:5px}.topic-bar select{max-width:100%;font-size:11px}.voice-prefs{font-size:10px;gap:5px}.cart{position:static;height:auto;min-height:275px;border-top:1px solid var(--line);padding:18px 16px}.cart-items{min-height:110px}.empty{margin:0;padding:10px}.empty>div{display:none}.dialog-head h2{font-size:24px}dialog{padding:18px}.discover-dish{gap:7px}.pick-dish{padding:7px}.status-card{max-width:100%}}
 #topicAction{font-size:11px;padding:6px 9px}.topic-bar label{white-space:nowrap}
 @media(max-width:760px){.rail .new{display:block;padding:7px 8px;font-size:11px;white-space:nowrap;margin-left:auto}.rail-bottom{margin-left:0}.rail .account{font-size:12px}}
+
+/* Chef Genie: original CSS shapes and ordinary emoji, no generated or remote pictures. */
+.chef-header{display:flex;align-items:center;gap:10px;min-width:0}
+.chef-mini{position:relative;display:grid;place-items:center;flex-shrink:0;width:41px;height:41px;border-radius:14px;background:#f5e6cf;font-size:24px;padding-top:5px}
+.chef-mini i{position:absolute;left:14px;top:4px;width:16px;height:9px;border:1px solid #8b6748;border-radius:3px;background:#fffdf8;transform:rotate(-9deg)}
+.chef-mini i::before{content:"";position:absolute;width:15px;height:8px;background:#fffdf8;border:1px solid #8b6748;border-bottom:0;border-radius:8px 8px 2px 2px;left:-1px;top:-5px}
+.chef-art{position:relative;width:230px;min-width:190px;height:225px;flex:0 0 37%;align-self:center;pointer-events:none}
+.welcome-hero .hero-copy{max-width:64%}
+.chef-backdrop{position:absolute;inset:14px 0 0;background:#f5d6ac;border-radius:50% 50% 43% 43%;border:1px solid #ead1a9}
+.chef-drawing{position:absolute;width:190px;height:222px;left:50%;top:50%;transform:translate(-50%,-50%)}
+.chef-drawing>div,.chef-face>span,.chef-face>div{position:absolute}
+.chef-tail{width:62px;height:79px;border:14px solid #b66d3a;border-left-color:transparent;border-bottom-color:transparent;border-radius:50%;right:3px;bottom:12px;transform:rotate(32deg)}
+.chef-body{left:40px;top:140px;width:113px;height:76px;background:#d99b5d;border:2px solid #855233;border-radius:46px 46px 21px 21px}
+.chef-apron{position:absolute;left:20px;top:13px;width:71px;height:57px;background:#fff9e9;border:2px solid #855233;border-radius:12px 12px 20px 20px}
+.chef-apron i{position:absolute;top:12px;left:14px;width:5px;height:5px;border-radius:50%;background:#b66d3a}.chef-apron i+i{left:auto;right:14px}
+.chef-ear{width:50px;height:55px;background:#bc713d;border:2px solid #855233;clip-path:polygon(0 0,100% 70%,10% 100%);border-radius:7px;top:43px;left:31px;transform:rotate(-18deg)}
+.chef-ear.right{left:auto;right:26px;transform:scaleX(-1) rotate(-18deg)}
+.chef-ear::after{content:"";position:absolute;inset:11px 12px 12px 9px;background:#eeb08f;clip-path:polygon(0 0,100% 70%,10% 100%);border-radius:4px}
+.chef-face{left:27px;top:70px;width:139px;height:101px;border-radius:47% 47% 45% 45%;background:#dfa469;border:2px solid #855233;box-shadow:inset 0 -13px 0 #efc990}
+.chef-stripe{left:59px;top:6px;width:4px;height:20px;background:#b66d3a;border-radius:4px;box-shadow:-10px -3px 0 #b66d3a,10px -3px 0 #b66d3a}
+.chef-eye{width:12px;height:17px;border-radius:50%;background:#312820;top:35px;left:35px}.chef-eye.right{left:auto;right:35px}.chef-eye::after{content:"";position:absolute;left:3px;top:3px;width:4px;height:4px;border-radius:50%;background:white}
+.chef-cheek{left:18px;top:57px;background:#dc8c79;width:21px;height:10px;border-radius:50%;opacity:.7}.chef-cheek.right{left:auto;right:18px}
+.chef-nose{width:12px;height:8px;background:#714535;left:61px;top:55px;border-radius:45% 45% 65% 65%}
+.chef-mouth{left:54px;top:65px;width:27px;height:11px;border-bottom:2px solid #714535;border-radius:0 0 50% 50%}
+.chef-whiskers{left:-9px;top:57px;width:25px;height:1.5px;background:#855233;transform:rotate(10deg);box-shadow:1px 7px 0 #855233}.chef-whiskers.right{left:auto;right:-9px;transform:rotate(-10deg)}
+.chef-hat{top:6px;left:52px;width:93px;height:78px;transform:rotate(-9deg)}
+.chef-hat i{position:absolute;top:16px;left:3px;width:43px;height:40px;border-radius:50%;background:#fffdf8;border:2px solid #855233}
+.chef-hat i:nth-child(2){left:24px;top:0;width:49px;height:49px}
+.chef-hat i:nth-child(3){left:50px;top:15px}
+.chef-hat b{position:absolute;left:15px;top:31px;width:68px;height:36px;border:2px solid #855233;border-top:0;border-radius:4px 4px 8px 8px;background:#fffdf8;box-shadow:inset 0 -8px 0 #eae2d3}
+.chef-scarf{left:77px;top:165px;background:#a74932;width:31px;height:16px;border-radius:50% 50% 4px 4px;z-index:2}
+.chef-paw{left:26px;top:177px;width:34px;height:27px;border-radius:50%;background:#dfa469;border:2px solid #855233;z-index:3}.chef-paw.right{left:auto;right:24px}
+.chef-tray{left:26px;top:201px;width:142px;height:15px;border-radius:50%;background:#78906a;border:2px solid #48684d;z-index:2;display:flex;justify-content:center;align-items:center;gap:4px}
+.chef-tray span{width:15px;height:10px;border-radius:50%;background:#e7bd72}.chef-tray span:nth-child(2){background:#c36e45}.chef-tray span:nth-child(3){background:#9aba7b}
+@media(max-width:1180px){.chef-art{min-width:150px;width:180px;height:192px}.chef-drawing{transform:translate(-50%,-50%) scale(.82)}.welcome-hero .hero-copy{max-width:64%}}
+@media(max-width:960px) and (min-width:761px){.welcome-hero{display:block}.welcome-hero .hero-copy{max-width:100%}.chef-art{display:none}.chef-mini{width:35px;height:35px}}
+@media(max-width:760px){.chef-art{min-width:100px;width:115px;height:142px;flex:0 0 33%}.chef-drawing{transform:translate(-50%,-50%) scale(.57)}.welcome-hero .hero-copy{max-width:68%}.hero-copy h2{font-size:clamp(24px,7vw,36px);letter-spacing:-1px}.chef-mini{width:34px;height:34px;font-size:20px}.chef-mini i{left:11px;top:3px}}
+@media(max-width:360px){.chef-art{display:none}.welcome-hero .hero-copy{max-width:100%}}
