@@ -9,7 +9,9 @@ with httpx.Client(base_url=BASE,timeout=60,trust_env=False) as h:
         es=[json.loads(l[6:]) for l in r.text.splitlines() if l.startswith('data: ')]
         return next(e for e in reversed(es) if e['type']=='result')
     def cart():return h.get('/api/cart',headers=a).json()
-    r=turn('Order dosa and idli');assert r['kind']=='preview',r
+    r=turn('Order dosa and idli');assert r['kind']=='choose_restaurant',r
+    assert not cart()['items']
+    r=turn('Select option '+r['order_options'][0]['option_id']);assert r['kind']=='preview',r
     original=cart();assert len(original['items'])==2
     for x in original['items']:
         assert x['dish']['restaurant_name'] in r['text'] and x['dish']['restaurant_rating']>=0

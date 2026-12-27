@@ -1,0 +1,11 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync(require('node:path').join(__dirname,'../static/app.js'),'utf8');
+const calls=[],buttons=[];
+const container={replaceChildren(){buttons.length=0},append(b){buttons.push(b)}};
+const ctx=vm.createContext({$:()=>container,el:(tag,cls,label)=>({label}),prompt:t=>calls.push(t),money:n=>'₹'+n});
+vm.runInContext(src.slice(src.indexOf('function quick('),src.indexOf('async function sse(')),ctx);
+vm.runInContext("quick(orderChoiceButtons([{recommended:true,restaurants:['Chaat Hub 1'],total:600,eta_minutes:40,option_id:'AABBCCDD'},{recommended:false,restaurants:['Sweet Corner 85'],total:500,eta_minutes:25,option_id:'11223344'}]))",ctx);
+assert.equal(calls.length,0);
+assert.equal(buttons.length,2);assert.match(buttons[0].label,/Recommended: Chaat Hub 1/);assert.match(buttons[1].label,/Sweet Corner 85/);
+buttons[1].onclick();assert.deepEqual(calls,['Select option 11223344']);
+console.log('PASS: actual frontend restaurant option labels and explicit button selection; no auto-send.');

@@ -10,7 +10,10 @@ with httpx.Client(base_url=BASE,trust_env=False,timeout=60) as h:
     return {'Authorization':'Bearer '+r.json()['token']}
  def turn(a,text):
     r=h.post('/api/chat',headers=a,json={'text':text});r.raise_for_status()
-    return next(e for e in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if e['type']=='result')
+    result=next(e for e in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if e['type']=='result')
+    if result['kind']=='choose_restaurant':
+        return turn(a, 'Select option '+result['order_options'][0]['option_id'])
+    return result
  def empty(a):assert not h.get('/api/cart',headers=a).json()['items']
  for alias,canonical in [('cashew','tree_nut'),('lactose','dairy'),('prawn','shellfish'),('nuts','peanut'),('nuts','tree_nut'),('peanut allergy','peanut')]:
     d=next(d for d in c.DISHES.values() if canonical in c.actual_allergens(d) and c.RESTAURANTS[d['restaurant_id']]['is_open'])

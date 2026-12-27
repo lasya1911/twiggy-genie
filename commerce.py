@@ -230,12 +230,12 @@ def add(uid,dish_id,quantity=1,action='add',replace_dish_id=None,max_total=None,
     if quantity<0 or quantity>99:raise DomainError('Quantity must be between 0 and 99.')
     batch=action in ('replace_all','add_many')
     if additional_items and not batch:raise DomainError('Additional items require a batch cart action.')
-    if batch and (quantity<1 or not additional_items or len(additional_items)>12):raise DomainError('Provide 2 to 13 items with positive quantities for a batch.')
+    if batch and (quantity<1 or len(additional_items or [])>12):raise DomainError('Provide 1 to 13 items with positive quantities for a batch.')
     with db() as c:
         c.execute('BEGIN IMMEDIATE');row,p=user(c,uid);cart=json.loads(row['cart']);rules=json.loads(row['cart_rules'] or '{}')
         if batch:
             planned={} if action=='replace_all' else dict(cart)
-            entries=[BatchLine(dish_id=dish_id,quantity=quantity)]+[BatchLine.model_validate(x) for x in additional_items]
+            entries=[BatchLine(dish_id=dish_id,quantity=quantity)]+[BatchLine.model_validate(x) for x in (additional_items or [])]
             if allergens:rules['allergens']=sorted(set(rules.get('allergens',[]))|allergen_keys(allergens))
             if diet:
                 priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}

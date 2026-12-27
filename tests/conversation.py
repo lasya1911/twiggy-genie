@@ -6,7 +6,10 @@ with httpx.Client(base_url=BASE,trust_env=False,timeout=60) as h:
  a={'Authorization':'Bearer '+r.json()['token']}
  def turn(text):
     r=h.post('/api/chat',headers=a,json={'text':text});r.raise_for_status()
-    return next(e for e in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if e['type']=='result')
+    result=next(e for e in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if e['type']=='result')
+    if result['kind']=='choose_restaurant':
+        return turn( 'Select option '+result['order_options'][0]['option_id'])
+    return result
  assert turn('Hello Genie')['kind']=='clarify'
  assert not h.get('/api/cart',headers=a).json()['items']
  assert turn('Something spicy under 300 in 30 minutes')['kind']=='preview'

@@ -12,7 +12,11 @@ with httpx.Client(base_url=BASE,trust_env=False,timeout=60) as h:
     def turn(a,text):
         r=h.post('/api/chat',headers=a,json={'text':text});r.raise_for_status()
         events=[json.loads(x[6:]) for x in r.text.splitlines() if x.startswith('data: ')]
-        return next(e for e in reversed(events) if e['type']=='result'),[e['name'] for e in events if e['type']=='tool' and e['status']=='running']
+        result,calls=next(e for e in reversed(events) if e['type']=='result'),[e['name'] for e in events if e['type']=='tool' and e['status']=='running']
+        if result['kind']=='choose_restaurant':
+            assert 'add_to_cart' not in calls and 'preview_order' not in calls
+            result,more=turn(a,'Select option '+result['order_options'][0]['option_id']);calls+=more
+        return result,calls
     def cart(a):return h.get('/api/cart',headers=a).json()
     for city in c.CITIES:
         a=fresh(city);r,calls=turn(a,'what r the available restaurants in the city')

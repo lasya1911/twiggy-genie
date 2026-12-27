@@ -1,5 +1,5 @@
 """Genie: tool-only commerce access; confirmation controlled by a deterministic state machine."""
-import asyncio, re, os, json
+import asyncio, re, os, json, secrets
 from collections import defaultdict
 from mcp.client.streamable_http import streamablehttp_client
 from mcp import ClientSession
@@ -243,6 +243,43 @@ async def run(uid,token,text,emit):
                     cart=pr['cart'];lines='\n'.join(f"{x['quantity']} × {x['dish']['name']} — {x['dish']['restaurant_name']} (restaurant ★ {x['dish']['restaurant_rating']:.1f})" for x in cart['items'])
                     selection_help="\nYou can choose another restaurant for any item before confirming. Say 'change restaurant' or choose the button beside the item."
                     return await reply(f"Here's what I've got for you:\n{lines}\nTotal: ₹{cart['total']:,} · Estimated delivery: {cart['eta_minutes']} min.\nDelivery address: {pr['address']}.\nHappy with this? Reply yes to place your order."+selection_help+(' This is above ₹2,000, so I will ask for a second confirmation.' if pr['requires_extra_confirmation'] else ''),'preview',preview=pr)
+                async def offer_orders(cart,plans,rules,constraints,action,replace_id=None):
+                    options=[];stored={}
+                    for plan in plans:
+                        code=secrets.token_hex(4).upper()
+                        lines=[{'dish':d,'quantity':q,'restaurant':r['name'],'restaurant_rating':r['rating']} for r,d,q in plan]
+                        cost=sum(x['dish']['price']*x['quantity'] for x in lines)
+                        other=cart['total'] if action=='add_many' else (cart['total']-next(x['subtotal'] for x in cart['items'] if x['dish']['id']==replace_id) if action=='replace' else 0)
+                        total=cost+other
+                        names=list(dict.fromkeys(x['restaurant'] for x in lines))
+                        retained=[x['dish']['eta_minutes'] for x in cart['items'] if action=='add_many' or (action=='replace' and x['dish']['id']!=replace_id)]
+                        item={'option_id':code,'restaurants':names,'items':lines,'total':total,'eta_minutes':max([x['dish']['eta_minutes'] for x in lines]+retained),'recommended':not options}
+                        options.append(item);stored[code]=plan
+                    state['order_offer']={'revision':cart['revision'],'options':stored,'rules':rules,'constraints':constraints,'action':action,'replace_id':replace_id,'public_options':options}
+                    labels=[]
+                    for opt in options:
+                        label=('Recommended: ' if opt['recommended'] else '')+', '.join(opt['restaurants'])
+                        details='; '.join(f"{x['quantity']} × {x['dish']['name']} from {x['restaurant']} (★ {x['restaurant_rating']:.1f}, ₹{x['dish']['price']*x['quantity']:,}, {x['dish']['eta_minutes']} min)" for x in opt['items'])
+                        labels.append(f"{label}: {details}. Cart total ₹{opt['total']:,}. Select option {opt['option_id']}.")
+                    return await reply("Which restaurant would you like to order from? I recommend the first eligible option. Choose a restaurant or the offered combination below. Nothing has been added to your cart.\n"+'\n'.join(labels),'choose_restaurant',order_options=options)
+                async def apply_offer(offer,code,cart):
+                    if not offer or offer['revision']!=cart['revision'] or code not in offer['options']:
+                        return await reply('This restaurant selection is no longer current. Please request your dishes again. Nothing was changed.','clarify')
+                    plan=offer['options'][code]
+                    # Recheck the selected restaurant and exact dish; the transaction
+                    # independently enforces saved and request-specific restrictions.
+                    for r,d,q in plan:
+                        menu=await call('get_menu',restaurant_id=r['id'])
+                        if not menu['restaurant']['is_open'] or not any(x['id']==d['id'] for x in menu['dishes']):
+                            return await reply('A selected dish or restaurant is no longer available. Nothing was changed.','no_match')
+                    primary=[{'dish_id':d['id'],'quantity':q} for r,d,q in plan]
+                    if offer['action']=='replace':
+                        await call('add_to_cart',**primary[0],action='replace',replace_dish_id=offer['replace_id'],**offer['rules'])
+                    else:
+                        await call('add_to_cart',**primary[0],action=offer['action'],additional_items=primary[1:],**offer['rules'])
+                    state['constraints']=offer['constraints']
+                    state.pop('alternative_offer',None)
+                    return await preview()
                 try:
                     if re.fullmatch(r'(?:hi|hello|hey|hey genie|hello genie|good morning|good afternoon|good evening)[.! ]*',t):
                         return await reply("Hey! I'm Genie. What are you in the mood for? You can give me a dish, a budget or even your delivery time.",'clarify')
@@ -252,7 +289,7 @@ async def run(uid,token,text,emit):
                         return await reply(message)
                     if YES.fullmatch(t):
                         pr=state.get('pending')
-                        if not pr:return await reply('Nothing is waiting for approval yet. What would you like to order?','clarify')
+                        if not pr:return await reply('Please choose a specific restaurant first; no order is waiting for approval.' if state.get('order_offer') else 'Nothing is waiting for approval yet. What would you like to order?','clarify',**({'order_options':state['order_offer']['public_options']} if state.get('order_offer') else {}))
                         if pr['requires_extra_confirmation'] and not state.get('extra'):
                             state['extra']=True
                             return await reply(f"That's a larger order at ₹{pr['cart']['total']:,}. Just to be sure, would you like me to place it? Reply yes again to proceed.",'extra_confirmation',preview=pr)
@@ -260,6 +297,7 @@ async def run(uid,token,text,emit):
                         state.pop('pending',None);state['order']=order['order_id']
                         return await reply(f"You're all set! Order {order['order_id']} is placed. You can follow its progress right here.",'ordered',order=order)
                     state.pop('pending',None);state['extra']=False
+                    order_offer=state.pop('order_offer',None)
                     # Apply explicit restrictions before read-only and edit branches.
                     stated=parse(t)
                     state['allergens']=sorted(set(state.get('allergens',[]))|set(stated['allergens']))
@@ -286,6 +324,18 @@ async def run(uid,token,text,emit):
                     if unknown:
                         labels=', '.join(x.replace('_',' ') for x in sorted(unknown))
                         return await reply(f"I can't verify {labels} from the supplied ingredient/allergen data. I won't add or order anything that I can't check. Nothing was changed.",'refused')
+                    selection=re.fullmatch(r'(?:choose|select) (?:restaurant )?option ([0-9a-f]{8})[.! ]*',t)
+                    if selection:
+                        return await apply_offer(order_offer,selection[1].upper(),await call('view_cart'))
+                    if order_offer:
+                        named=re.sub(r'^(?:choose restaurant |select restaurant |order from |from |choose |select )','',t).strip(' .!?')
+                        matches=[x for x in order_offer['public_options'] if len(x['restaurants'])==1 and (x['restaurants'][0].lower()==named or any(y['dish']['restaurant_id'].lower()==named for y in x['items']))]
+                        if len(matches)==1:return await apply_offer(order_offer,matches[0]['option_id'],await call('view_cart'))
+                        if named in ('recommended','recommended option','first option'):
+                            return await apply_offer(order_offer,order_offer['public_options'][0]['option_id'],await call('view_cart'))
+                        if matches or restaurant_mentions(named) or re.match(r'^(?:choose restaurant|select restaurant|order from|from)\b',t):
+                            state['order_offer']=order_offer
+                            return await reply('Please select one of the offered restaurant options for these dishes. I have not changed your cart.','clarify',order_options=order_offer['public_options'])
                     if restaurant_listing(t) and discovery_sort(t) is None:
                         exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
                         priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
@@ -489,6 +539,39 @@ async def run(uid,token,text,emit):
                             r,d=next((r,d) for r,d in candidates if d['price']*qty<=allowance)
                             planned.append({'dish_id':d['id'],'quantity':qty})
                             selected_dishes.append((r,d));available_budget-=d['price']*qty
+                        if not stated.get('restaurant'):
+                            rules={'max_total':budget,'allergens':exclusions,'diet':diet}
+                            if 'max_eta' in args:rules['max_eta']=args['max_eta']
+                            constraints={**stated,'budget':budget,'allergens':exclusions,'diet':diet,**({'max_eta':args['max_eta']} if 'max_eta' in args else {})}
+                            plans=[]
+                            # Offer restaurants which can fulfil every line, with budget feasibility.
+                            common=set.intersection(*(set(r['id'] for r,d in candidates) for _,_,candidates in choices))
+                            for rid in sorted(common):
+                                groups=[(q,[(r,d) for r,d in candidates if r['id']==rid]) for _,q,candidates in choices]
+                                mins=[min(d['price']*q for r,d in ds) for q,ds in groups]
+                                if sum(mins)>remaining:continue
+                                left=remaining;plan=[]
+                                for i,(q,ds) in enumerate(groups):
+                                    r,d=next((r,d) for r,d in ds if d['price']*q<=left-sum(mins[i+1:]))
+                                    plan.append((r,d,q));left-=q*d['price']
+                                plans.append(plan)
+                            plans.sort(key=lambda plan:(-plan[0][0]['rating'],sum(d['price']*q for r,d,q in plan),max(d['eta_minutes'] for r,d,q in plan)))
+                            # Offer the previously ranked feasible mixed basket and alternative
+                            # baskets when not every restaurant can supply every dish.
+                            base=[(r,d,q) for (r,d),(_,q,_) in zip(selected_dishes,choices)]
+                            seen={tuple(d['id'] for r,d,q in plan) for plan in plans}
+                            def add_plan(plan):
+                                ids=tuple(d['id'] for r,d,q in plan)
+                                if ids not in seen and sum(d['price']*q for r,d,q in plan)<=remaining:
+                                    seen.add(ids);plans.append(plan)
+                            add_plan(base)
+                            for i,(_,q,candidates) in enumerate(choices):
+                                for r,d in candidates:
+                                    if r['id']==base[i][0]['id']:continue
+                                    variant=list(base);variant[i]=(r,d,q);add_plan(variant)
+                                    if len(plans)>=6:break
+                                if len(plans)>=6:break
+                            return await offer_orders(cart,plans[:6],rules,constraints,'add_many' if adding else 'replace_all')
                         for r,d in selected_dishes:
                             menu=await call('get_menu',restaurant_id=r['id'])
                             if not any(x['id']==d['id'] for x in menu['dishes']):
@@ -669,6 +752,16 @@ async def run(uid,token,text,emit):
                     elif args.get('sort_by')=='slowest':key=lambda rd:(-rd[0]['eta_minutes'],rd[1]['eta_minutes'],-rd[1]['rating'],rd[1]['price'])
                     else:key=lambda rd:(-rd[1]['rating'],rd[1]['price'],rd[1]['eta_minutes'])
                     r,d=sorted(found,key=key)[0]
+                    if not selected and not stated.get('restaurant'):
+                        by_restaurant={}
+                        for rr,dd in sorted(found,key=key):by_restaurant.setdefault(rr['id'],(rr,dd))
+                        ranked=sorted(by_restaurant.values(),key=lambda rd:(-rd[0]['rating'],rd[1]['price'],rd[1]['eta_minutes']))
+                        # Respect explicit fastest/nearest/rating sorting preferences.
+                        if args.get('sort_by'):ranked=sorted(by_restaurant.values(),key=key)
+                        rules={'max_total':budget,'allergens':f.get('allergens',[])}
+                        if f.get('diet'):rules['diet']=f['diet']
+                        if f.get('max_eta') is not None:rules['max_eta']=f['max_eta']
+                        return await offer_orders(cart,[[(rr,dd,qty)] for rr,dd in ranked[:6]],rules,f,'replace' if 'swap' in t else 'add_many' if t.startswith('add ') else 'replace_all',line['dish']['id'] if 'swap' in t else None)
                     menu=await call('get_menu',restaurant_id=r['id'])
                     if not any(x['id']==d['id'] for x in menu['dishes']):raise c.DomainError('The dish is no longer available.')
                     rules={'max_total':budget,'allergens':f.get('allergens',[])}

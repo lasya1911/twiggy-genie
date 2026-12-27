@@ -11,7 +11,10 @@ def main():
             r.raise_for_status();return {'Authorization':'Bearer '+r.json()['token']}
         def turn(a,text):
             r=h.post('/api/chat',headers=a,json={'text':text});r.raise_for_status()
-            return next(e for e in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if e['type']=='result')
+            result=next(e for e in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if e['type']=='result')
+            if result['kind']=='choose_restaurant':
+                return turn(a, 'Select option '+result['order_options'][0]['option_id'])
+            return result
         def edit(a,**data):return h.post('/api/cart',headers=a,json=data)
         def cart(a):return h.get('/api/cart',headers=a).json()
         peanut=next(d for d in DISHES.values() if 'peanut' in actual_allergens(d) and d['veg_type']=='veg' and RESTAURANTS[d['restaurant_id']]['city']=='Bengaluru' and RESTAURANTS[d['restaurant_id']]['is_open'] and d['price']<=500)

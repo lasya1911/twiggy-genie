@@ -16,7 +16,10 @@ with httpx.Client(base_url=BASE,trust_env=False,timeout=60) as h:
     r=h.get(path,headers=a);assert r.status_code==code,(path,r.status_code,r.text);return r.json()
  def turn(a,text):
     r=post_chat=h.post('/api/chat',headers=a,json={'text':text});r.raise_for_status()
-    return next(x for x in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if x['type']=='result')
+    result=next(x for x in reversed([json.loads(v[6:]) for v in r.text.splitlines() if v.startswith('data: ')]) if x['type']=='result')
+    if result['kind']=='choose_restaurant':
+        return turn(a, 'Select option '+result['order_options'][0]['option_id'])
+    return result
  a,b,z=user(allergens=['peanut']),user(),user(city='Pune')
  # No memory sharing; no mutation from recommendation.
  assert turn(a,'Show my usual order')['kind']=='no_match'
