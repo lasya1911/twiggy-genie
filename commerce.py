@@ -37,6 +37,10 @@ class SearchResult(BaseModel):
     restaurants:list[Restaurant]
 class MenuResult(BaseModel):
     restaurant:Restaurant; dishes:list[Dish]
+class BatchLine(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    dish_id:str=Field(min_length=1,max_length=100)
+    quantity:int=Field(default=1,ge=1,le=99)
 class Line(BaseModel):
     dish:Dish; quantity:int; subtotal:int
 class Cart(BaseModel):
@@ -220,11 +224,29 @@ def enforce_cart_rules(cart,p,rules):
             raise DomainError('Dish conflicts with a dietary restriction or allergen declared for this cart.')
         if rules.get('max_eta') is not None and eta(d,p)>rules['max_eta']:
             raise DomainError('Dish exceeds the delivery ETA limit declared for this cart.')
-def add(uid,dish_id,quantity=1,action='add',replace_dish_id=None,max_total=None,allergens=None,diet=None,max_eta=None):
+def add(uid,dish_id,quantity=1,action='add',replace_dish_id=None,max_total=None,allergens=None,diet=None,max_eta=None,additional_items=None):
     if quantity<0 or quantity>99:raise DomainError('Quantity must be between 0 and 99.')
+    batch=action in ('replace_all','add_many')
+    if additional_items and not batch:raise DomainError('Additional items require a batch cart action.')
+    if batch and (quantity<1 or not additional_items or len(additional_items)>12):raise DomainError('Provide 2 to 13 items with positive quantities for a batch.')
     with db() as c:
         c.execute('BEGIN IMMEDIATE');row,p=user(c,uid);cart=json.loads(row['cart']);rules=json.loads(row['cart_rules'] or '{}')
-        if action=='remove' or quantity==0:cart.pop(dish_id,None)
+        if batch:
+            planned={} if action=='replace_all' else dict(cart)
+            entries=[BatchLine(dish_id=dish_id,quantity=quantity)]+[BatchLine.model_validate(x) for x in additional_items]
+            if allergens:rules['allergens']=sorted(set(rules.get('allergens',[]))|allergen_keys(allergens))
+            if diet:
+                priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                rules['diet']=max(rules.get('diet','nonveg'),diet,key=priority.get)
+            if max_total is not None:rules['max_total']=max_total
+            if max_eta is not None:rules['max_eta']=max_eta
+            for entry in entries:
+                check(DISHES.get(entry.dish_id),p)
+                planned[entry.dish_id]=planned.get(entry.dish_id,0)+entry.quantity
+                if planned[entry.dish_id]>99:raise DomainError('Maximum 99 per dish.')
+            enforce_cart_rules(planned,p,rules)
+            cart=planned
+        elif action=='remove' or quantity==0:cart.pop(dish_id,None)
         else:
             check(DISHES.get(dish_id),p)
             # A declared cart exclusion can only become stricter until the cart is emptied.

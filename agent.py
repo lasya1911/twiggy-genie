@@ -46,6 +46,8 @@ def normalize_hinglish(text):
 def words(text):
     text=text.lower().strip().replace('’',"'").replace('‘',"'")
     text=re.sub(r'\bbiryanis\b','biryani',text)
+    text=re.sub(r'\b(?:idly|idlis|idlies|idlys)\b','idli',text)
+    text=re.sub(r'\bdosas\b','dosa',text)
     return text
 def discovery_sort(text):
     if re.search(r"\b(?:least recommended|lowest[- ]rated|worst[- ]rated|lowest rating|poorly rated)\b",text):return 'lowest_rating'
@@ -99,6 +101,30 @@ def dish_inquiry(text, stated):
     if re.search(r'\b(?:how much|what(?: is| are|\'s)? (?:the )?(?:price|cost)|price of|cost of|show (?:me )?(?:prices?|costs?)|list (?:the )?prices?)\b',text):return True
     if re.search(r'\b(?:order|add|swap|buy|place|remove|checkout)\b',text):return False
     return bool((stated.get('query') or stated.get('cuisine') or stated.get('dessert')) and not re.search(r'\b(?:restaurants?|menu)\b',text) and re.search(r'^(?:please\s+)?(?:show|list|browse|what|which|is|are|do you have)\b',text))
+
+def multiple_dishes(text):
+    """Extract coordinated explicit dish requests; never discard an unknown item."""
+    action=re.search(r"\b(?:place (?:an? |my )?order(?: of| for)?|order(?: of| for)?|add|get me|buy|i want|i would like)\s+(.+)",text)
+    if action: food=action[1]
+    elif re.match(r"^(?:\d+\s+|one\s+|two\s+|three\s+)?(?:masala dosa|dosa|idli|fries|paneer|biryani|noodles|pizza|burger|rice|chicken|egg)\b",text):food=text
+    else:return []
+    food=re.split(r"\b(?:under|below|less than|within|not more than|no more than|not over|no higher than|at most|up to|budget|without|no|avoid|allergic|allergy|allergies|from|in \d+|for \d+|i am|i'm|i have|i want|vegetarian|vegan|jain|arrives?|delivery)\b|₹",food,maxsplit=1)[0].strip(" ,")
+    # "not X" or "or X" in an item list is ambiguous, not permission to select X.
+    parts=[x.strip(" .?!,") for x in re.split(r"\s*(?:,|&|\+|\band\b|\bplus\b)\s*",food) if x.strip(" .?!,")]
+    if len(parts)<2:return []
+    items=[]
+    for part in parts:
+        q=re.match(r"^(\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an)\s+(.*)$",part)
+        qty=1
+        if q:
+            qty=int(q[1]) if q[1].isdigit() else {'a':1,'an':1,'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'seven':7,'eight':8,'nine':9,'ten':10}[q[1]]
+            part=q[2]
+        part=re.sub(r"\s+(?:please|for)$","",part).strip()
+        if not part:continue
+        # The literal remaining phrase is intentional: unknown catalogue items
+        # must be reported, not interpreted as another dish by the LLM.
+        items.append((part,qty))
+    return items if len(items)>1 else []
 
 def parse(text):
     t=words(text); f={}
@@ -355,6 +381,66 @@ async def run(uid,token,text,emit):
                             label='Recommendations for '+period+' (India time)'
                         if not picks:return await reply('No matching '+('past orders' if usual else 'time-based picks')+' within your current restrictions. Try ordinary recommendations.','no_match')
                         return await reply(label+'. Nothing added to your cart.\n'+'\n'.join(f"{m['dish']['name']} · {m['restaurant']} · ₹{m['dish']['price']}" for m in picks),'discovery',picks=picks)
+                    requests=multiple_dishes(t)
+                    if requests:
+                        if len(requests)>13 or any(not 1<=q<=99 for _,q in requests):
+                            return await reply('Choose up to 13 dish lines, with 1–99 servings per dish. Nothing was changed.','clarify')
+                        if any(re.search(r'\b(?:or|not|instead|maybe)\b',name) for name,_ in requests):
+                            return await reply('Which dishes should I include? Please list only the items you want. Nothing was changed.','clarify')
+                        adding=bool(re.match(r'^(?:please\s+)?add\b',t))
+                        old=state.get('constraints',{}) if adding else {}
+                        priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                        diet=max(state.get('diet','nonveg'),stated.get('diet','nonveg'),key=priority.get)
+                        state['diet']=diet
+                        exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
+                        quantity=sum(q for _,q in requests)
+                        existing_quantity=sum(x['quantity'] for x in cart['items']) if adding else 0
+                        existing_total=cart['total'] if adding else 0
+                        explicit=stated.get('budget',old.get('budget'))
+                        budget=explicit if explicit is not None else p.budget*(quantity+existing_quantity)
+                        if not isinstance(budget,int) or not 1<=budget<=10000000 or budget<=existing_total:
+                            return await reply('Please provide a positive total budget that covers your existing cart. Nothing was changed.','clarify')
+                        remaining=budget-existing_total
+                        args={k:stated[k] for k in ('cuisine','max_eta','min_spice','max_spice') if k in stated}
+                        if 'max_eta' in old:args.setdefault('max_eta',old['max_eta'])
+                        choices=[];missing=[]
+                        for name,qty in requests:
+                            max_price=remaining//qty if explicit is not None else min(remaining//qty,p.budget)
+                            found=(await call('search_restaurants',city=p.city,query=stated.get('restaurant',name),max_price=max_price,diet=diet,allergens=exclusions,limit=50,**args))['restaurants']
+                            candidates=[(r,d) for r in found for d in r['dishes'] if name in d['name'].lower() and (not stated.get('restaurant_id') or r['id']==stated['restaurant_id']) and (not stated.get('restaurant') or stated['restaurant'].lower() in r['name'].lower())]
+                            if not candidates:missing.append(name);continue
+                            # Prefer exact dish names, then rating, but preserve price alternatives.
+                            candidates.sort(key=lambda rd:(rd[1]['name'].split(' (')[0].lower()!=name,-rd[1]['rating'],rd[1]['price'],rd[1]['eta_minutes'],rd[1]['id']))
+                            choices.append((name,qty,candidates))
+                        if missing:
+                            available=', '.join((str(q)+' × ' if q>1 else '')+name for name,q,_ in choices)
+                            msg="I couldn't find eligible "+', '.join(missing)+f" in {p.city}'s catalogue within your restrictions and budget. "
+                            if available:
+                                suggestion="Order "+' and '.join((str(q)+' ' if q>1 else '')+name for name,q,_ in choices)
+                                if stated.get('restaurant'):suggestion+=' from '+stated['restaurant']
+                                if explicit is not None:suggestion+=f' under ₹{budget:,}'
+                                if 'max_eta' in args:suggestion+=f' within {args["max_eta"]} minutes'
+                                msg+="I did find "+available+". If you'd like those instead, say: "+suggestion+'. ' 
+                            return await reply(msg+'I have not changed your cart or placed an order.','no_match')
+                        minimum=[min(d['price']*qty for _,d in candidates) for _,qty,candidates in choices]
+                        if sum(minimum)>remaining:
+                            return await reply(f"The cheapest matching combination totals ₹{sum(minimum)+existing_total:,}, above your ₹{budget:,} budget. Would you like a higher budget or fewer dishes? Nothing was changed.",'clarify')
+                        planned=[];selected_dishes=[];available_budget=remaining
+                        for i,(name,qty,candidates) in enumerate(choices):
+                            allowance=available_budget-sum(minimum[i+1:])
+                            r,d=next((r,d) for r,d in candidates if d['price']*qty<=allowance)
+                            planned.append({'dish_id':d['id'],'quantity':qty})
+                            selected_dishes.append((r,d));available_budget-=d['price']*qty
+                        for r,d in selected_dishes:
+                            menu=await call('get_menu',restaurant_id=r['id'])
+                            if not any(x['id']==d['id'] for x in menu['dishes']):
+                                return await reply(f"{d['name']} is no longer available. Nothing was changed.",'no_match')
+                        rules={'max_total':budget,'allergens':exclusions,'diet':diet}
+                        if 'max_eta' in args:rules['max_eta']=args['max_eta']
+                        await call('add_to_cart',**planned[0],action='add_many' if adding else 'replace_all',additional_items=planned[1:],**rules)
+                        state['constraints']={**stated,'budget':budget,'allergens':exclusions,'diet':diet,**({'max_eta':args['max_eta']} if 'max_eta' in args else {})}
+                        state.pop('alternative_offer',None)
+                        return await preview()
                     if 'make it' in t or 'swap' in t or 'remove' in t:
                         if not cart['items']:return await reply('Which dish would you like to order first?','clarify')
                         if len(cart['items'])>1 and ('make it' in t or 'swap' in t or 'remove' in t):return await reply('Which cart item should I change? Please review your cart and select the item.','clarify')
