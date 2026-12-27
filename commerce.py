@@ -24,6 +24,8 @@ class Profile(BaseModel):
 class Dish(BaseModel):
     id:str; restaurant_id:str; name:str; veg_type:str; jain_friendly:bool; spice_level:int
     allergens:list[str]; price:int; prep_minutes:int; rating:float; eta_minutes:int
+    restaurant_name:str|None=None
+    restaurant_rating:float|None=None
     simulated_sales:int=0
     calories_kcal:int|None=None  # No nutrition/portion data supplied in the seed.
 class Restaurant(BaseModel):
@@ -161,7 +163,7 @@ def rank_dishes(ds,sort_by):
         return sorted(ds,key=lambda d:(d.eta_minutes,-d.rating,d.price,d.id))
     return sorted(ds,key=lambda d:((-d.simulated_sales if sort_by=='bestsellers' else 0),-d.rating,d.price,d.eta_minutes,d.id))
 def dish(d,p,sales=None):
-    return Dish(**{**d,'allergens':sorted(actual_allergens(d))},eta_minutes=eta(d,p),simulated_sales=(sales or {}).get(d['id'],0))
+    return Dish(**{**d,'allergens':sorted(actual_allergens(d))},eta_minutes=eta(d,p),restaurant_name=RESTAURANTS[d['restaurant_id']]['name'],restaurant_rating=RESTAURANTS[d['restaurant_id']]['rating'],simulated_sales=(sales or {}).get(d['id'],0))
 def review_stats():
     with db() as conn:
         return {row['restaurant_id']:(round(float(row['avg_stars']),2),row['n']) for row in conn.execute('SELECT restaurant_id,AVG(stars) avg_stars,COUNT(*) n FROM restaurant_reviews GROUP BY restaurant_id')}

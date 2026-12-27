@@ -240,8 +240,9 @@ async def run(uid,token,text,emit):
                     if limits.get('max_eta') is not None and current['eta_minutes']>limits['max_eta']:
                         return await reply("Your cart exceeds the delivery time you requested. Choose a faster option or tell me a new time limit.",'clarify')
                     pr=await call('preview_order');state['pending']=pr;state['extra']=False
-                    cart=pr['cart'];lines=', '.join(f"{x['quantity']} × {x['dish']['name']}" for x in cart['items'])
-                    return await reply(f"Here's what I've got for you: {lines}.\nTotal: ₹{cart['total']:,} · Estimated delivery: {cart['eta_minutes']} min.\nDelivery address: {pr['address']}.\nHappy with this? Reply yes to place your order."+(' This is above ₹2,000, so I will ask for a second confirmation.' if pr['requires_extra_confirmation'] else ''),'preview',preview=pr)
+                    cart=pr['cart'];lines='\n'.join(f"{x['quantity']} × {x['dish']['name']} — {x['dish']['restaurant_name']} (restaurant ★ {x['dish']['restaurant_rating']:.1f})" for x in cart['items'])
+                    selection_help="\nYou can choose another restaurant for any item before confirming. Say 'change restaurant' or choose the button beside the item."
+                    return await reply(f"Here's what I've got for you:\n{lines}\nTotal: ₹{cart['total']:,} · Estimated delivery: {cart['eta_minutes']} min.\nDelivery address: {pr['address']}.\nHappy with this? Reply yes to place your order."+selection_help+(' This is above ₹2,000, so I will ask for a second confirmation.' if pr['requires_extra_confirmation'] else ''),'preview',preview=pr)
                 try:
                     if re.fullmatch(r'(?:hi|hello|hey|hey genie|hello genie|good morning|good afternoon|good evening)[.! ]*',t):
                         return await reply("Hey! I'm Genie. What are you in the mood for? You can give me a dish, a budget or even your delivery time.",'clarify')
@@ -320,6 +321,63 @@ async def run(uid,token,text,emit):
                         lines=[f"{d['name']} · {r['name']} · ₹{d['price']} · {d['eta_minutes']} min" for r,d in options]
                         return await reply(f"Here are matching dishes in {p.city}, up to ₹{cap} per dish:\n"+'\n'.join(lines)+"\nNothing has been added. Choose a dish if you want a cart preview.",'discovery',picks=picks)
                     cart=await call('view_cart')
+                    # A restaurant change is a read-only comparison followed by a
+                    # revision-bound explicit selection. No silent substitutions.
+                    choice=re.fullmatch(r'choose restaurant dish (d\d{4}) for dish (d\d{4})[.! ]*',t)
+                    switch=re.fullmatch(r'(?:please )?(?:change restaurant|show restaurant options|recommend(?: a)? restaurant(?: for my cart)?)(?: for dish (d\d{4}))?(?: to (r\d{3}|.+?))?[.! ]*',t)
+                    restaurant_offer=state.pop('restaurant_offer',None)
+                    if choice or switch:
+                        if not cart['items']:
+                            return await reply('Which dish would you like to order first? I can recommend matching restaurants.','clarify')
+                        source=choice[2].upper() if choice else (switch[1] or '').upper()
+                        if not source and len(cart['items'])==1:source=cart['items'][0]['dish']['id']
+                        line=next((x for x in cart['items'] if x['dish']['id']==source),None)
+                        if not line:
+                            return await reply('Which cart item should come from a different restaurant? Choose an item below. Nothing was changed.','clarify',restaurant_targets=[{'dish_id':x['dish']['id'],'name':x['dish']['name']} for x in cart['items']])
+                        if choice and (not restaurant_offer or restaurant_offer['revision']!=cart['revision'] or restaurant_offer['source']!=source or choice[1].upper() not in restaurant_offer['ids']):
+                            return await reply('That restaurant choice is no longer current. Choose Change restaurant again. Nothing was changed.','clarify')
+                        old=line['dish'];qty=line['quantity'];base=old['name'].split(' (')[0].lower()
+                        prior=state.get('constraints',{})
+                        exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
+                        priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                        diet=max(state.get('diet','nonveg'),stated.get('diet','nonveg'),key=priority.get)
+                        state['diet']=diet
+                        budget=prior.get('budget')
+                        cap=(budget-cart['total']+line['subtotal'])//qty if budget is not None else p.budget
+                        args={k:prior[k] for k in ('max_eta','min_spice','max_spice') if k in prior}
+                        results=(await call('search_restaurants',city=p.city,query=base,limit=50,max_price=max(0,cap),diet=diet,allergens=exclusions,**args))['restaurants']
+                        candidates=[(r,d) for r in results for d in r['dishes'] if d['name'].split(' (')[0].lower()==base and (r['id']!=old['restaurant_id'] or d['id']==source) and (d['id']==source or not any(x['dish']['id']==d['id'] for x in cart['items']))]
+                        # Preserve the exact variant when possible; show its actual name.
+                        # The default ordering favors restaurant rating, then price and ETA.
+                        candidates.sort(key=lambda rd:(-rd[0]['rating'],rd[1]['name']!=old['name'],rd[1]['price'],rd[1]['eta_minutes'],rd[1]['id']))
+                        by_restaurant={}
+                        for r,d in candidates:by_restaurant.setdefault(r['id'],(r,d))
+                        options=list(by_restaurant.values())
+                        target=choice[1].upper() if choice else None
+                        if switch and switch[2]:
+                            named=switch[2].strip().lower()
+                            matches=[(r,d) for r,d in options if r['id'].lower()==named or r['name'].lower()==named]
+                            if len(matches)!=1:
+                                return await reply('That restaurant cannot supply this dish within your current preferences and budget. Nothing was changed. Try Change restaurant to compare available choices.','no_match')
+                            target=matches[0][1]['id']
+                        if target:
+                            match=next(((r,d) for r,d in options if d['id']==target),None)
+                            if not match:return await reply('That restaurant is no longer eligible. Nothing was changed.','no_match')
+                            r,d=match
+                            menu=await call('get_menu',restaurant_id=r['id'])
+                            if not menu['restaurant']['is_open'] or not any(x['id']==d['id'] for x in menu['dishes']):
+                                return await reply('That restaurant or dish is no longer available. Nothing was changed.','no_match')
+                            if target!=source:
+                                # Keep persistent cart rules, including total budget and ETA.
+                                await call('add_to_cart',dish_id=target,quantity=qty,action='replace',replace_dish_id=source,allergens=exclusions,diet=diet)
+                            return await preview()
+                        if not options:
+                            return await reply('No restaurant options match this dish and your restrictions. Your cart is unchanged.','no_match')
+                        options=options[:6]
+                        state['restaurant_offer']={'revision':cart['revision'],'source':source,'ids':[d['id'] for r,d in options]}
+                        picks=[{'restaurant':r['name'],'restaurant_rating':r['rating'],'dish':d,'quantity':qty,'total':cart['total']-line['subtotal']+d['price']*qty,'recommended':i==0,'source_dish_id':source} for i,(r,d) in enumerate(options)]
+                        lines='\n'.join(f"{'Recommended: ' if i==0 else ''}{r['name']} · restaurant ★ {r['rating']:.1f} · {d['name']} · ₹{d['price']*qty:,} for {qty} · {d['eta_minutes']} min (cart ₹{cart['total']-line['subtotal']+d['price']*qty:,})"+(' · current restaurant' if d['id']==source else '') for i,(r,d) in enumerate(options))
+                        return await reply(f"Here are restaurant options for {old['name']}, ranked by catalogue restaurant rating, with price and delivery estimates. Choose a restaurant to get a fresh preview. Your cart is unchanged.\n"+lines,'restaurant_choice',restaurant_options=picks)
                     if t in ('cart','view cart','show cart') or (dish_inquiry(t,stated) and re.search(r'\b(?:my cart|cart total)\b',t)):return await reply('Here is your cart.')
                     if re.search(r'\b(?:calories|calorie|kcal|nutrition|nutritional)\b',t):
                         return await reply('The supplied catalogue has no calories, portion weights or nutrition values. I cannot verify calorie counts or filter by them. Would you like to search by cuisine, price or another available preference?','clarify')
