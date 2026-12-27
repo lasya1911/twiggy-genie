@@ -1,0 +1,15 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync(require('node:path').join(__dirname,'../static/app.js'),'utf8');
+const fields=Object.fromEntries(['exploreDialog','groupDialog','reviewDialog','profileDialog','dialogTitle','dialogHint','formError'].map(id=>[id,{open:id!=='profileDialog',close(){this.open=false},showModal(){this.open=true}}]));
+let resets=0,groups=0,removed=0,messages=[],modeValue='';
+const ui={token:'old'};
+const ctx=vm.createContext({ui,$:id=>fields[id],localStorage:{removeItem(k){assert.equal(k,'twiggy_token');removed++}},resetAccountDisplay(){resets++},clearGroup(){groups++},mode(m){modeValue=m},msg(r,t){messages.push(t)}});
+vm.runInContext(src.slice(src.indexOf('const SESSION_EXPIRED'),src.indexOf('async function api'))+'\nrecoverSession("other")',ctx);
+assert.equal(ui.token,'old');assert.equal(removed,0);
+vm.runInContext('recoverSession("old")',ctx);
+assert.equal(ui.token,null);assert.equal(removed,1);assert.equal(resets,1);assert.equal(groups,1);assert.equal(modeValue,'login');assert(fields.profileDialog.open);assert(!fields.exploreDialog.open);assert.match(messages[0],/No request was retried/);
+ui.token='new';vm.runInContext('recoverSession("old")',ctx);assert.equal(ui.token,'new');assert.equal(removed,1);
+console.log('PASS: invalid token clears account data, prompts reconnection, ignores stale 401s and does not retry.');
+const sseCtx=vm.createContext({});
+vm.runInContext(src.slice(src.indexOf('async function sse('),src.indexOf('async function send(')),sseCtx);
+(async()=>{let invoked=false;await assert.rejects(vm.runInContext('sse({ok:false,status:401},()=>{throw Error("must not handle")})',sseCtx),e=>e.status===401);console.log('PASS: SSE propagates HTTP 401 before reading or invoking any event handler.')})().catch(e=>{console.error(e);process.exitCode=1});

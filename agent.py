@@ -56,6 +56,13 @@ def discovery_sort(text):
     if re.search(r"\b(?:top[- ]rated|highest[- ]rated|most recommended|recommend)\b",text):return 'rating'
     return None
 
+def restaurant_listing(text):
+    """A request to browse the catalogue, not to order a meal."""
+    if not re.search(r'\brestaurants?\b',text):return False
+    if re.search(r'\b(?:menu|add|swap|buy|remove|make it|place order|cancel|track|review|reviews)\b',text):return False
+    if re.search(r'\border\b',text) and not re.search(r'\b(?:which|what)\s+restaurants?\b.*\border from\b',text):return False
+    return bool(re.search(r'\b(?:what|which|show|list|available|open|nearby|near me|find|any|browse|options|are there|in my city|in the city)\b',text) or re.fullmatch(r'restaurants?[?!. ]*',text) or re.search(r'\brestaurants?\s+(?:in|around|near)\b',text))
+
 def restaurant_mentions(text):
     return [r for r in c.RESTAURANTS.values() if re.search(r'(?<!\w)'+re.escape(r['name'].lower())+r'(?!\w)',text) or re.search(r'\b'+r['id'].lower()+r'\b',text)]
 def parse(text):
@@ -212,6 +219,24 @@ async def run(uid,token,text,emit):
                             return await reply('Do you want me to cancel your latest placed order? You can say cancel my order.','clarify')
                         order=await call('track_order');order=await call('cancel_order',order_id=order['order_id'])
                         return await reply('Your order is cancelled.','cancelled',order=order)
+                    if restaurant_listing(t) and discovery_sort(t) is None:
+                        cities=[city for city in c.CITIES if re.search(r'\b'+re.escape(city.lower())+r'\b',t)]
+                        if re.search(r'\bbangalore\b',t) and 'Bengaluru' not in cities:cities.append('Bengaluru')
+                        if any(city!=p.city for city in cities):
+                            return await reply(f"Your delivery city is {p.city}. Change the city in your profile to browse another city's restaurants. Nothing was added.",'clarify')
+                        exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
+                        priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                        diet=max(stated.get('diet','nonveg'),state.get('diet','nonveg'),key=priority.get)
+                        state['diet']=diet
+                        cap=stated.get('budget',p.budget)
+                        args={k:stated[k] for k in ('cuisine','max_eta','min_spice','max_spice') if k in stated}
+                        if stated.get('restaurant_id'):args['query']=stated['restaurant']
+                        elif stated.get('query'):args['query']=stated['query']
+                        results=(await call('search_restaurants',city=p.city,max_price=cap,diet=diet,allergens=exclusions,limit=50,**args))['restaurants']
+                        if stated.get('restaurant_id'):results=[r for r in results if r['id']==stated['restaurant_id']]
+                        if not results:return await reply(f"No open restaurants in {p.city} match your dietary preferences and ₹{cap} per-dish budget. Nothing was added.",'no_match')
+                        lines=[f"{r['name']} ({r['id']}) · {r['cuisine']} · ★ {r['rating']:.1f} · from {r['eta_minutes']} min" for r in results]
+                        return await reply(f"Here are {len(results)} open restaurants in {p.city} with dishes matching your preferences and ₹{cap} per-dish budget:\n"+'\n'.join(lines)+"\nChoose any restaurant to view its menu. Nothing has been added.",'discovery',restaurants=results)
                     cart=await call('view_cart')
                     if t in ('cart','view cart','show cart'):return await reply('Here is your cart.')
                     if re.search(r'\b(?:calories|calorie|kcal|nutrition|nutritional)\b',t):

@@ -355,3 +355,11 @@ Switching to a fresh PostgreSQL database does not automatically import prior eph
 ### PostgreSQL regression results (December 27, 2026)
 
 Local PostgreSQL 16.2, deterministic planner, supplied 40-intent test: **34/40 (85%)**, zero measured constraint violations, 5.42 average tool calls, 2652.7 ms mean latency and $0 model cost. See [postgres-eval-results.json](postgres-eval-results.json). The same six exact-catalogue failures remain; this is a local run, not a measurement of hosted Neon or Render latency. The persistence, MCP security, bonus/group, reviews, guardrail and menu safety suites passed against PostgreSQL. The existing SQLite account schema migration and cross-process persistence test also passed locally.
+
+### City browsing and expired-session recovery
+
+Plain questions such as “what r the available restaurants in the city” use the authenticated `search_restaurants` tool, list open restaurants with eligible dishes in the selected city, and offer read-only menu shortcuts. Diet, allergens, and the per-dish budget remain in force. Requests for another delivery city ask the user to update their profile. Browsing never places an order; an earlier pending approval is cleared. Invalid browser bearer tokens clear the previous account display and prompt the user to log in or start a new demo; no request is automatically retried. A temporary connection failure is not treated as a token expiry.
+
+Run `python tests/city_restaurants.py` against a disposable local instance and `node tests/session_recovery.js` for the focused regressions.
+
+Local regression on December 27: all six cities passed the restaurant-listing test, including the reported wording, menu selection, cross-city clarification, cart preservation and rejection of a stale chat approval. The JS session recovery and SSE 401 tests, previous topic/account-switch checks, menu safety and actual SDK security suites also passed. The deterministic 40-intent evaluation remained **34/40**, with 0 measured constraint violations, 5.42 average tool calls, 1624.2 ms mean latency and $0 model cost. See [city-session-eval-results.json](city-session-eval-results.json). This run used local SQLite; the database adapter and deployed PostgreSQL configuration were unchanged. Hosted verification and a full browser test of this patch are separate.
