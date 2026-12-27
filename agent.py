@@ -5,6 +5,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from mcp import ClientSession
 import commerce as c
 import extras
+import weather_service
 import httpx
 STATES=defaultdict(dict)
 LOCKS=defaultdict(asyncio.Lock)
@@ -336,6 +337,47 @@ async def run(uid,token,text,emit):
                         if matches or restaurant_mentions(named) or re.match(r'^(?:choose restaurant|select restaurant|order from|from)\b',t):
                             state['order_offer']=order_offer
                             return await reply('Please select one of the offered restaurant options for these dishes. I have not changed your cart.','clarify',order_options=order_offer['public_options'])
+                    # Weather is an explicit, read-only discovery path. It never
+                    # calls add_to_cart, preview_order or place_order on this turn.
+                    if re.search(r"\b(?:weather|rainy|raining|rainy day|hot day|cold day|monsoon)\b",t):
+                        state.pop('alternative_offer',None);state.pop('suggestion_limits',None)
+                        priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                        diet=max(stated.get('diet','nonveg'),state.get('diet','nonveg'),key=priority.get)
+                        state['diet']=diet
+                        exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
+                        cap=stated.get('budget',p.budget)
+                        qty=stated.get('quantity',1)
+                        if not 1<=cap<=10000000 or not 1<=qty<=99 or cap<qty:
+                            return await reply('What positive budget and quantity should I use? Nothing was changed.','clarify')
+                        weather=await weather_service.current_weather(p.city)
+                        period,terms=extras.meal_period()
+                        if weather is None:
+                            label=f"Current weather for {p.city} is unavailable. Here are {period} ideas (India time) instead."
+                        else:
+                            style,weather_terms=weather_service.preferred_terms(weather)
+                            terms=weather_terms or terms
+                            label=f"{p.city} city-centre weather: {weather.temperature:.1f}°C, {weather.label} (Open-Meteo model estimate). Here are {style}."
+                            if weather.code in weather_service.RAIN:
+                                label+=' Actual delivery times may vary during rain; the listed ETA is the normal simulated estimate.'
+                        args={k:stated[k] for k in ('cuisine','max_eta','min_spice','max_spice') if k in stated}
+                        if stated.get('dessert'):args['cuisine']='desserts'
+                        if stated.get('restaurant'):args['query']=stated['restaurant']
+                        elif stated.get('query'):args['query']=stated['query']
+                        result=await call('search_restaurants',city=p.city,limit=50,max_price=cap//qty,diet=diet,allergens=exclusions,**args)
+                        matches=[{'dish':d,'restaurant':r['name'],'quantity':qty} for r in result['restaurants'] for d in r['dishes'] if (not stated.get('restaurant_id') or r['id']==stated['restaurant_id']) and (not stated.get('restaurant') or stated['restaurant'].lower() in r['name'].lower()) and (not stated.get('query') or stated['query'].lower() in d['name'].lower()) and (not stated.get('dessert') or d['name'].split(' (')[0].lower() in DESSERTS)]
+                        preferred=[m for m in matches if any(term in m['dish']['name'].lower() for term in terms)]
+                        if not preferred and matches:label+=' No exact weather-themed match; these are other compatible catalogue options.'
+                        picks=[];seen=set()
+                        for m in sorted(preferred or matches,key=lambda m:(-m['dish']['rating'],m['dish']['price'],m['dish']['eta_minutes'],m['dish']['id'])):
+                            name=m['dish']['name'].split(' (')[0].lower()
+                            if name in seen:continue
+                            seen.add(name);picks.append(m)
+                            if len(picks)==3:break
+                        if not picks:return await reply(label+' No dishes meet your current restrictions, budget or delivery limit. Nothing was added.','no_match')
+                        limits={k:stated[k] for k in ('max_eta','min_spice','max_spice') if k in stated}
+                        limits.update(budget=cap,quantity=qty)
+                        state['alternative_offer']={'ids':[m['dish']['id'] for m in picks],'limits':limits,'diet':diet,'allergens':exclusions,'budget':cap,'quantity':qty}
+                        return await reply(label+" Nothing has been added. Choose a dish for a fresh cart preview.\n"+'\n'.join(f"{m['quantity']} × {m['dish']['name']} · {m['restaurant']} · ₹{m['dish']['price']*qty:,} · {m['dish']['eta_minutes']} min" for m in picks),'discovery',picks=picks)
                     if restaurant_listing(t) and discovery_sort(t) is None:
                         exclusions=sorted(c.allergen_keys(state.get('allergens',[])))
                         priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}

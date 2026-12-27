@@ -30,10 +30,18 @@ All orders are simulated. No real payments, food delivery or third-party restaur
 | M5 — Guardrails | Code-level diet, allergen, budget and confirmation enforcement; untrusted restaurant descriptions excluded |
 | M6 — Evals | All 40 supplied intents exercised; success, violations, tool calls, latency and model cost reported |
 | G1–G3 | Streaming tool trace, private preference memory and SSE order tracking |
-| Bonus | Hinglish, browser speech input and read-aloud, group ordering via share links, time-based suggestions |
+| Bonus | Hinglish, browser speech input and read-aloud, group ordering via share links, time- and weather-based suggestions |
 | Additional discovery | Restaurant ratings, highest/lowest ratings, fastest/slowest ETA, closest restaurants, simulated bestsellers, peanut/gluten exclusions, verified-order ratings and reviews |
 
-Voice support depends on a compatible browser and microphone permissions. The participant confirmed voice works; automated speech simulation is not an independent test of actual audio. Weather suggestions, payment and bill splitting are not included. Calories are shown as unavailable when missing from the supplied catalogue.
+Voice support depends on a compatible browser and microphone permissions. The participant confirmed voice works; automated speech simulation is not an independent test of actual audio. Weather picks use the public city-centre forecast; payment and bill splitting are not included. Calories are shown as unavailable when missing from the supplied catalogue.
+
+### Weather-based recommendations
+
+Choose **Weather picks** on the welcome screen, select **Weather-based suggestions** in the chat topic menu, or ask “Recommend food based on the weather under ₹300”. Genie uses [Open-Meteo](https://open-meteo.com/) current model-based temperature and weather conditions for the selected city's centre. The non-commercial demo does not need another API key. Only fixed public city-centre coordinates are sent, not precise location, account data, allergies or the bearer token.
+
+Rain and cool weather favour comfort-food options; hot weather favours lighter options. This is meal inspiration, not nutritional advice. All recommendations are drawn from the same MCP-filtered catalogue, honour restrictions and stay read-only until a dish is chosen. A fresh preview and confirmation are still required. Weather does not change simulated delivery ETAs. A three-second request deadline, ten-minute success cache and one-minute failure cache keep the lookup bounded. When weather is unavailable or malformed, Genie explicitly says so and falls back to existing time-of-day suggestions; it never fabricates current conditions. Weather availability on the deployed host is not guaranteed.
+
+Weather provider unit tests and isolated HTTP/MCP integration tests use simulated rainy, hot and unavailable conditions. Actual provider access was not confirmed from the development environment; check the live Weather picks button after deployment. The screenshot above depicts the earlier interface, before this additional shortcut.
 
 ## Architecture
 
@@ -150,17 +158,17 @@ A typical tool sequence is search → menu → add → preview → explicit appr
 
 ## Evaluation and testing
 
-**Latest committed evaluation (December 27, 2026)** — restaurant-first workflow, local deterministic planner, 40 original intents.
+**Latest evaluation (December 27, 2026)** — after adding weather discovery, local deterministic planner, 40 original intents. The original intents do not exercise weather; weather has separate integration tests.
 
 | Metric | Measured result |
 |---|---:|
 | Task success | **34/40 (85%)** |
 | Measured constraint violations | **0** |
 | Average MCP calls per intent | 6.28 |
-| Average end-to-end latency | 2,427.1 ms |
+| Average end-to-end latency | 2,997.6 ms |
 | Total model cost | $0.00 |
 
-[Full per-intent results](restaurant-first-eval-results.json). The evaluation creates fresh test profiles, simulates restaurant selection where needed, checks cart constraints and absence of premature placement, confirms valid previews, then verifies order tracking. Latency includes all turns and five concurrent cases; cost is model cost only. A later local rerun reproduced 34/40 and zero measured violations with 6.28 calls and 3,003.6 ms average latency. The zero applies to these measured cases, not all possible user inputs.
+[Full per-intent results](weather-eval-results.json). The evaluation creates fresh test profiles, simulates restaurant selection where needed, checks cart constraints and absence of premature placement, confirms valid previews, then verifies order tracking. Latency includes all turns and five concurrent cases; cost is model cost only. The previous [restaurant-first report](restaurant-first-eval-results.json) measured the same success, safety and call count. The zero applies to these measured cases, not all possible user inputs.
 
 **Six exact misses:** #5 paneer biryani in Pune; #6 named Spice House 7 absent; #15/#29 chicken biryani for two in Delhi/Pune; #20/#34 dessert under ₹150 in Mumbai/Hyderabad. Eligible exact matches were unavailable. Separate safe recovery tests passed but are not counted as successes. The high-value independent confirmation test passed despite the unavailable high-value sample.
 
@@ -193,6 +201,7 @@ python tests/final_chef_safety.py
 python tests/final_menu_safety.py
 python tests/unavailable_intents.py
 python tests/bonus.py
+python tests/weather.py
 python tests/reviews.py
 node tests/restaurant_first_ui.js
 node tests/chat_topics.js
@@ -231,6 +240,7 @@ tools_server.py    Eight typed authenticated MCP tools
 agent.py           Genie planning, conversation and approval logic
 storage.py         SQLite/PostgreSQL persistence
 extras.py          Group orders, history and reviews
+weather_service.py Optional cached city-centre weather lookup
 static/            Genie web application
 data/              Original challenge dataset
 tests/             Regression and integration tests

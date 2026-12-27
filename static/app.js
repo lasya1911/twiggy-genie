@@ -176,6 +176,7 @@ const chatTopics={
  meal:{draft:'Find me something delicious under ₹300',hint:'Add your cuisine, budget or delivery time.'},
  menu:{draft:'Show menu of ',hint:'Enter the restaurant name or ID from Explore.'},
  recommend:{draft:'Show top-rated restaurants',hint:'Ask for ratings, bestsellers or nearby restaurants.'},
+ weather:{draft:'Recommend food based on the weather',hint:'Uses approximate weather for your selected city, never your precise address.'},
  fast:{draft:'Show fastest delivery',hint:'Compare estimated delivery times for matching dishes.'},
  diet:{draft:'Recommend something vegetarian, without peanuts',hint:'Edit the example to match your own dietary preferences.'},
  usual:{draft:'Show my usual order',hint:'Looks at past orders and checks your current preferences.'},

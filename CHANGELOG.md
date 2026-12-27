@@ -11,6 +11,10 @@ This archive preserves the previous README and the project’s chronological imp
 
 A runnable food-ordering simulator with a commerce API, authenticated remote MCP server and a responsive streaming web assistant, seeded from the supplied 120 restaurants / 3,000 dishes / 40 intents. All IDs are preserved.
 
+## Weather-based discovery (December 27, 2026)
+
+Added an optional Weather picks shortcut and chat topic with Open-Meteo city-centre model data, bounded request timing, caching and honest time-of-day fallback. The weather path is read-only and uses the existing MCP search filters. Mocked rainy/hot/failure tests and isolated real HTTP/MCP integration tests passed, including budget, allergy, cart preservation and stale approval. Live external weather API access remains unverified in the development environment. No mandatory tool contracts or storage schema changed. The complete 40-intent local regression again measured 34/40 (85%), zero measured violations, 6.28 calls on average, 2,997.6 ms average latency and $0 model cost: [weather-eval-results.json](weather-eval-results.json). MCP security, guardrails, restaurant-first and bonus regressions passed.
+
 ## Latest verification — December 27, 2026
 
 - Restaurant-first ordering: Genie presents eligible restaurant options before any cart mutation unless the user already specifies a restaurant or selects an exact catalogue dish from a menu.

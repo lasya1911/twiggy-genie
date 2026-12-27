@@ -8,6 +8,7 @@ const ctx=vm.createContext({$:id=>fields[id],send:()=>{throw new Error('Topic ch
 vm.runInContext(snippet,ctx);
 const change=topic=>{fields.chatTopic.value=topic;fields.chatTopic.onchange()};
 change('fast');assert.equal(fields.message.value,'Show fastest delivery');
+change('weather');assert.equal(fields.message.value,'Recommend food based on the weather');assert.match(fields.topicHint.textContent,/selected city/);
 change('cancel');assert.equal(fields.message.value,'Cancel my order');
 change('other');assert.equal(fields.message.value,'');
 fields.message.value='my unfinished message';change('meal');assert.equal(fields.message.value,'my unfinished message');
