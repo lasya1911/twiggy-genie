@@ -149,3 +149,7 @@ The deterministic planner applies recognized allergy phrases before read-only an
 ## Unavailable catalogue recovery
 
 For an unavailable named biryani, restaurant or dessert, the agent runs a second read-only MCP search for explicitly labelled substitutes, respecting the user's city, diet, allergies, quantity, price, ETA and spice restrictions. It does not manipulate catalogue records. Offered IDs and original constraints are retained in conversation state, so a later selection uses the normal search, cart validation and confirmation path. The frontend displays the total for the original quantity. If no eligible alternative fits an explicit budget, a separate over-budget proposal can be stated in text, with no selectable cart button; an explicit new budget is required. The original strict evaluation remains separate from supplemental user-approved substitution tests.
+
+## Final menu and constraint hardening
+
+Alias normalization is shared by commerce, Genie and group import, including general nut exclusions; unsupported allergen categories fail closed. Budget parsing distinguishes money limits from minute limits. Exact restaurant names or IDs are resolved against seed metadata; specific restaurant and dish filters are applied together. Menu browsing calls get_menu without mutating the cart, filters profile and conversation constraints, excludes closed restaurants from selection, and keeps the original confirmation workflow for a selected dish.

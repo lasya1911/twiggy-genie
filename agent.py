@@ -56,9 +56,18 @@ def discovery_sort(text):
     if re.search(r"\b(?:top[- ]rated|highest[- ]rated|most recommended|recommend)\b",text):return 'rating'
     return None
 
+def restaurant_mentions(text):
+    return [r for r in c.RESTAURANTS.values() if re.search(r'(?<!\w)'+re.escape(r['name'].lower())+r'(?!\w)',text) or re.search(r'\b'+r['id'].lower()+r'\b',text)]
 def parse(text):
     t=words(text); f={}
-    price=re.search(r'(?:under|below|less than|within|budget(?: of)?|up to|max(?:imum)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)',t)
+    matches=restaurant_mentions(t)
+    food_text=t
+    if len(matches)==1:
+        r=matches[0]
+        f['restaurant']=r['name'];f['restaurant_id']=r['id']
+        food_text=re.sub(r'(?<!\w)'+re.escape(r['name'].lower())+r'(?!\w)|\b'+r['id'].lower()+r'\b',' ',t)
+
+    price=re.search(r'(?:under|below|less than|within|budget(?:\s+(?:of|is|is only))?|up to|max(?:imum)?|no more than|at most|only have|can spend(?: up to)?|(?:for|around)\s*(?=₹|rs\.?|inr))\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)(?![\d,]|\s*(?:minutes?|mins?)\b)',t)
     if price:f['budget']=int(price[1].replace(',',''))
     mins=re.search(r'(\d+)\s*(?:minutes?|mins?)',t)
     if mins:f['max_eta']=int(mins[1])
@@ -80,22 +89,25 @@ def parse(text):
     # Unqualified nut exclusions conservatively cover both peanuts and tree nuts.
     if re.search(r'\b'+exclusion+r'\s+(?:any )?nuts?\b|\bnuts?[- ](?:free|allerg(?:y|ies))\b',t):
         if 'peanut' not in f['allergens']:f['allergens'].append('peanut')
+    for unknown in ('sesame','mustard','fish','celery','sulphites','sulfites','lupin'):
+        if re.search(r'\b'+exclusion+r'\s+(?:any )?'+unknown+r'\b|\b'+unknown+r'\s+allerg(?:y|ies)\b',t):
+            f['allergens'].append(unknown)
     q=re.search(r'\b(?:order|get me|make it|add|for)\s+(\d+|two|three|four|five)\b',t)
     if q:f['quantity']={'two':2,'three':3,'four':4,'five':5}.get(q[1],int(q[1]) if q[1].isdigit() else 1)
-    name=next((n for n in NAMES if n in t),None)
+    name=next((n for n in NAMES if n in food_text),None)
     if not name:
-        exact_biryani=re.search(r'\b(chicken|paneer|mutton|veg|vegetable|egg) biryani\b',t)
+        exact_biryani=re.search(r'\b(chicken|paneer|mutton|veg|vegetable|egg) biryani\b',food_text)
         if exact_biryani:name=exact_biryani[0]
     if not name:
         # Broad named dishes or ingredients are search filters, not generic meal descriptions.
-        broad=re.search(r'\b(paneer|biryani|dosa|idli|noodles|pizza|burger|chicken|prawn|rice)\b',t)
+        broad=re.search(r'\b(paneer|biryani|dosa|idli|noodles|pizza|burger|chicken|prawn|rice)\b',food_text)
         if broad and not re.search(r'\b(?:no|without|avoid|swap)\s+(?:the |any )?'+broad[1]+r'\b',t):name=broad[1]
     if name:f['query']=name
-    cuisine=next((x for x in CUISINES if x in t),None)
+    cuisine=next((x for x in CUISINES if x in food_text),None)
     if cuisine:f['cuisine']=cuisine
-    if 'dessert' in t:f['dessert']=True
+    if 'dessert' in food_text:f['dessert']=True
     match=re.search(r'\bfrom\s+(.+?)(?:,| whatever| under|$)',t)
-    if match:f['restaurant']=match[1].strip()
+    if match and not matches:f['restaurant']=re.split(r'\s+(?:under|below|within|with no|without|no more than)\b',match[1],maxsplit=1)[0].strip()
     return f
 async def llm_plan(text,parsed,context):
     """Optional OpenAI-compatible model calls a typed planning tool. Never gets order controls."""
@@ -207,6 +219,31 @@ async def run(uid,token,text,emit):
                     if t in ('review my cart','review cart','preview order','checkout'):return await preview()
                     if re.search(r'\b(?:reviews|customer ratings|restaurant reviews|rate and review|rate a restaurant)\b',t):
                         return await reply("You can view customer reviews in Explore using Rate & Review. To write a review, choose a delivered order. I haven't changed your cart.")
+                    if re.search(r'\bmenu\b|\bwhat (?:does|do) .+ serve\b|\bwhat (?:can i|get|is) .+ (?:at|from)\b',t) and not re.search(r'\b(?:order|add|buy|swap)\b',t):
+                        matches=restaurant_mentions(t)
+                        if not matches:
+                            target=re.search(r'\bmenu\s+(?:of|from|for|at)\s+(.+?)(?:\s+(?:under|below|without)\b|[?.!]*$)',t)
+                            if target:
+                                name=target[1].strip().rstrip("?!.")
+                                matches=[r for r in c.RESTAURANTS.values() if name in r['name'].lower() and r['city']==p.city]
+                        matches=[r for r in matches if r['city']==p.city]
+                        if len(matches)!=1:
+                            if matches:return await reply('Which restaurant did you mean: '+', '.join(r['name'] for r in matches[:8])+'?','clarify')
+                            return await reply(f'Which restaurant in {p.city} would you like to see the menu for? Use its full catalogue name or restaurant ID. Nothing was added.','clarify')
+                        r=matches[0];menu=await call('get_menu',restaurant_id=r['id'])
+                        exclusions=c.allergen_keys(state.get('allergens',[]))
+                        priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
+                        diet=max(stated.get('diet','nonveg'),state.get('diet','nonveg'),key=priority.get)
+                        state['diet']=diet
+                        cap=stated.get('budget',p.budget)
+                        eligible=[d for d in menu['dishes'] if c.compatible(c.DISHES[d['id']],p,exclusions,diet) and d['price']<=cap and d['eta_minutes']<=stated.get('max_eta',10**9) and stated.get('min_spice',0)<=d['spice_level']<=stated.get('max_spice',5)]
+                        if not eligible:return await reply(f"No dishes on {r['name']}'s menu match your restrictions and ₹{cap} budget. Nothing was added.",'no_match')
+                        status='Open' if menu['restaurant']['is_open'] else 'Closed — ordering unavailable'
+                        lines='\n'.join(f"{d['name']} · ₹{d['price']} · {d['eta_minutes']} min ({d['id']})" for d in eligible)
+                        picks=[{'dish':d,'restaurant':r['name']} for d in eligible] if menu['restaurant']['is_open'] else []
+                        if picks:
+                            state['alternative_offer']={'ids':[d['id'] for d in eligible],'limits':{**{k:stated[k] for k in ('max_eta','min_spice','max_spice') if k in stated},'diet':diet,'allergens':sorted(exclusions),'budget':cap,'quantity':1}}
+                        return await reply(f"{r['name']} — {status}. Menu matching your preferences and ₹{cap} per-dish budget:\n"+lines+"\nNothing has been added. Select a dish to prepare a preview.",'discovery',picks=picks)
                     if t in ('no','no thanks','not now'):
                         state.pop('alternative_offer',None)
                         return await reply("No problem. I've kept your cart for later. Nothing has been ordered.")
@@ -285,7 +322,7 @@ async def run(uid,token,text,emit):
                     f,cost,used=(f,0,False) if selected or discovery else await llm_plan(text,f,state)
                     prior=state.get('constraints',{})
                     old_allergens=state.get('allergens',[])
-                    f['allergens']=sorted(set(old_allergens)|{c.norm(x) for x in f.get('allergens',[]) if isinstance(x,str)})
+                    f['allergens']=sorted(set(old_allergens)|c.allergen_keys(x for x in f.get('allergens',[]) if isinstance(x,str)))
                     state['allergens']=f['allergens']
                     priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
                     if f.get('diet') in priority or state.get('diet') in priority:
@@ -308,6 +345,7 @@ async def run(uid,token,text,emit):
                             a,b=first[0],last[0]
                             return await reply(f"Fastest: {a['name']} · {a['eta_minutes']} min.\nSlowest: {b['name']} · {b['eta_minutes']} min.\nEstimated using each restaurant's earliest matching dish. Nothing added to your cart.",'discovery',restaurants=[a,b])
                         results=(await call('search_restaurants',**args))['restaurants']
+                        if f.get('restaurant_id'):results=[r for r in results if r['id']==f['restaurant_id']]
                         if not results:return await reply('No matching open restaurants within your saved preferences and budget. Would you like to change your search?','no_match')
                         basis='your saved coordinates' if p.lat is not None and p.lng is not None else 'the city centre (set delivery coordinates for a more accurate result)'
                         lines=[]
@@ -334,7 +372,7 @@ async def run(uid,token,text,emit):
                     if remaining<=0:return await reply('Your current cart already uses this budget. Should I replace an item or increase the budget?','clarify')
                     # Explicitly refuse well-known allergen conflicts, even if catalogue labels were incomplete.
                     query=f.get('query','')
-                    allergens=set(map(c.norm,p.allergens+f.get('allergens',[])))
+                    allergens=c.allergen_keys(p.allergens+f.get('allergens',[]))
                     if ('prawn' in query and 'shellfish' in allergens) or ('egg' in query and 'egg' in allergens):
                         return await reply("That dish conflicts with your saved allergy, so I won't add it. Would you like me to find an alternative that matches your restrictions?",'refused')
                     args={k:f[k] for k in ('cuisine','diet','max_eta','min_spice','max_spice','allergens') if k in f}
@@ -345,7 +383,7 @@ async def run(uid,token,text,emit):
                     if selected:args['query']=selected[1].upper()
                     if not selected and discovery_sort(t):args['sort_by']=discovery_sort(t)
                     res=await call('search_restaurants',**args)
-                    found=[(r,d) for r in res['restaurants'] for d in r['dishes']]
+                    found=[(r,d) for r in res['restaurants'] for d in r['dishes'] if (not f.get('restaurant_id') or selected or r['id']==f['restaurant_id']) and (not f.get('restaurant') or selected or (f['restaurant'].lower() in r['name'].lower() and (not query or query in d['name'].lower())))]
                     if 'swap' in t:found=[(r,d) for r,d in found if d['id']!=line['dish']['id'] and 'paneer' not in d['name'].lower()]
                     if f.get('dessert'):found=[(r,d) for r,d in found if d['name'].split(' (')[0].lower() in DESSERTS]
                     if not found:
@@ -356,6 +394,7 @@ async def run(uid,token,text,emit):
                             fallback={k:v for k,v in args.items() if k not in ('query','sort_by')}
                             fallback['limit']=30
                             if f.get('restaurant'):
+                                if query:fallback['query']=query
                                 note=f"I couldn't find an eligible menu for {f['restaurant']} in {p.city}. Here are other restaurants to consider, not the requested restaurant."
                             elif f.get('dessert'):
                                 fallback.pop('cuisine',None)

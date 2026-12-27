@@ -94,9 +94,19 @@ def update_profile(uid,p):
         kept={k:v for k,v in json.loads(row['cart']).items() if compatible(DISHES[k],p) and RESTAURANTS[DISHES[k]['restaurant_id']]['city']==p.city}
         c.execute('UPDATE users SET profile=?,cart=?,cart_rules=?,revision=revision+1 WHERE id=?',(p.model_dump_json(),json.dumps(kept),row['cart_rules'] if kept else '{}',uid))
     return p
+KNOWN_ALLERGENS={'peanut','tree_nut','dairy','gluten','soy','egg','shellfish'}
 def norm(x):
     x=x.lower().strip().replace(' ','_').replace('-','_')
-    return {'peanuts':'peanut','groundnut':'peanut','groundnuts':'peanut','milk':'dairy','eggs':'egg','nuts':'tree_nut','tree_nuts':'tree_nut','wheat':'gluten','gluten_free':'gluten','peanut_free':'peanut','peanuts_free':'peanut','prawns':'shellfish','shrimp':'shellfish','soya':'soy'}.get(x,x)
+    for suffix in ('_allergy','_allergies','_free','_intolerance'):
+        if x.endswith(suffix):x=x[:-len(suffix)]
+    return {'peanuts':'peanut','groundnut':'peanut','groundnuts':'peanut','milk':'dairy','lactose':'dairy','casein':'dairy','whey':'dairy','eggs':'egg','egg_white':'egg','egg_yolk':'egg','tree_nuts':'tree_nut','cashew':'tree_nut','cashews':'tree_nut','almond':'tree_nut','almonds':'tree_nut','walnut':'tree_nut','walnuts':'tree_nut','pistachio':'tree_nut','pistachios':'tree_nut','hazelnut':'tree_nut','hazelnuts':'tree_nut','wheat':'gluten','prawn':'shellfish','prawns':'shellfish','shrimp':'shellfish','shrimps':'shellfish','crab':'shellfish','lobster':'shellfish','soya':'soy','soybean':'soy','soybeans':'soy'}.get(x,x)
+def allergen_keys(values):
+    keys=set()
+    for value in values:
+        key=norm(value)
+        if key in ('nut','nuts','all_nuts'):keys.update(('peanut','tree_nut'))
+        elif key:keys.add(key)
+    return keys
 def actual_allergens(d):
     a={norm(x) for x in d['allergens']}; n=d['name'].lower()
     if 'prawn' in n or 'crab' in n: a.add('shellfish')
@@ -111,7 +121,9 @@ def compatible(d,p,extra=(),diet=None):
     if diet=='jain' and not (d['veg_type']=='veg' and d['jain_friendly']):return False
     if diet=='veg' and d['veg_type']!='veg':return False
     if diet=='eggetarian' and d['veg_type']=='nonveg':return False
-    return not (actual_allergens(d)&{norm(x) for x in [*p.allergens,*extra]})
+    keys=allergen_keys([*p.allergens,*extra])
+    # Unknown categories cannot be verified from the seed: fail closed.
+    return keys<=KNOWN_ALLERGENS and not (actual_allergens(d)&keys)
 def distance(r,p):
     a,b=CITIES[p.city]
     if p.lat is not None and p.lng is not None:a,b=p.lat,p.lng
@@ -205,7 +217,7 @@ def add(uid,dish_id,quantity=1,action='add',replace_dish_id=None,max_total=None,
         else:
             check(DISHES.get(dish_id),p)
             # A declared cart exclusion can only become stricter until the cart is emptied.
-            if allergens:rules['allergens']=sorted(set(rules.get('allergens',[]))|{norm(x) for x in allergens})
+            if allergens:rules['allergens']=sorted(set(rules.get('allergens',[]))|allergen_keys(allergens))
             if diet:
                 priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}
                 old=rules.get('diet','nonveg');rules['diet']=max(old,diet,key=priority.get)

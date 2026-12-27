@@ -57,6 +57,7 @@ async function loadExplore(){
    const card=el('article','restaurant-card'), heading=el('div','restaurant-heading'), left=el('div'), meta=el('div','restaurant-meta',r.cuisine+' · '+r.distance_km.toFixed(2)+' km · '+r.eta_minutes+' min from '+basis);
    left.append(el('h3','',r.name),meta);heading.append(left,el('span','rating','★ '+r.rating.toFixed(1)));card.append(heading);
    const reviewRow=el('div','review-row');reviewRow.append(el('small','',r.review_count?'Customer reviews: ★ '+r.customer_rating.toFixed(1)+' ('+r.review_count+')':'No customer reviews yet'));
+   const menuBtn=el('button','location-action','View menu');menuBtn.onclick=()=>{if(ui.busy)return;$('exploreDialog').close();prompt('Show menu of restaurant '+r.id)};reviewRow.append(menuBtn);
    const reviewBtn=el('button','location-action','Read / write reviews');reviewBtn.onclick=()=>{$('exploreDialog').close();openReview(r.id)};reviewRow.append(reviewBtn);card.append(reviewRow);
    const dishes=[...r.dishes].sort((a,b)=>exploreSort==='bestsellers'?(b.simulated_sales-a.simulated_sales||b.rating-a.rating||a.price-b.price):['fastest','slowest'].includes(exploreSort)?(a.eta_minutes-b.eta_minutes||b.rating-a.rating):(b.rating-a.rating||a.price-b.price)).slice(0,3);
    card.append(el('h4','',exploreSort==='bestsellers'&&dishes.some(d=>d.simulated_sales>0)?'Bestsellers & top-rated picks':['fastest','slowest'].includes(exploreSort)?'Earliest matching dishes':'Top-rated matching dishes'));
@@ -155,6 +156,7 @@ $('closeReviews').onclick=()=>$('reviewDialog').close();
 // Topic chooser is a drafting aid, not an action or an order instruction.
 const chatTopics={
  meal:{draft:'Find me something delicious under ₹300',hint:'Add your cuisine, budget or delivery time.'},
+ menu:{draft:'Show menu of ',hint:'Enter the restaurant name or ID from Explore.'},
  recommend:{draft:'Show top-rated restaurants',hint:'Ask for ratings, bestsellers or nearby restaurants.'},
  fast:{draft:'Show fastest delivery',hint:'Compare estimated delivery times for matching dishes.'},
  diet:{draft:'Recommend something vegetarian, without peanuts',hint:'Edit the example to match your own dietary preferences.'},

@@ -103,7 +103,7 @@ def transfer(uid,code):
         # Carry every participant's exclusions forward, conservatively. Group dishes must meet the host's and all members' restrictions.
         allergens=set(); priority={'nonveg':0,'eggetarian':1,'veg':2,'jain':3}; diet=p.diet
         for member in db.execute('SELECT user_id FROM group_members WHERE code=?',(code,)):
-            _,mp=c.user(db,member['user_id']);allergens.update(c.norm(x) for x in mp.allergens)
+            _,mp=c.user(db,member['user_id']);allergens.update(c.allergen_keys(mp.allergens))
             diet=max(diet,mp.diet,key=priority.get)
         rules={'max_total':g['budget'],'allergens':sorted(allergens),'diet':diet}
         c.enforce_cart_rules(merged,p,rules)

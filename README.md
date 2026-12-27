@@ -9,6 +9,13 @@
 
 A runnable food-ordering simulator with a commerce API, authenticated remote MCP server and a responsive streaming web assistant, seeded from the supplied 120 restaurants / 3,000 dishes / 40 intents. All IDs are preserved.
 
+## Latest verification — December 27, 2026
+
+- Original 40-intent deterministic evaluation: **34/40 (85%)**, zero measured constraint violations, 5.42 mean MCP calls, 1652.3 ms mean latency, $0 model cost.
+- All six previously unavailable exact requests passed separate user-approved recovery tests; they are not counted as exact successes.
+- Nine backend test suites and the JavaScript topic/account-switch regression passed locally, including named-restaurant menu browsing, allergy aliases and alternate budget wording.
+- [Latest evaluation details](submission-final-eval-results.json). Earlier figures below are historical runs. Deployment of this final patch must be verified separately.
+
 ## Quick start
 
 Requires Python 3.12+.
@@ -105,7 +112,7 @@ Or start MCP Inspector with `npx @modelcontextprotocol/inspector`, select Stream
 | track_order | optional order_id | owned order and history |
 | cancel_order | order_id | cancelled order (before dispatch) |
 
-Example flow: search with `{"cuisine":"South Indian","max_price":300,"max_eta":30,"min_spice":4}`, get a menu using its restaurant ID, add a matching dish, preview, **show the user the total and wait for an explicit yes**, then pass the exact confirmation ID. For totals above ₹2,000, ask explicitly twice and set `high_value_confirmed:true` only after the second approval. Remote clients must faithfully obtain that approval; a bearer holder is trusted to pass the flag. Server-side validation prevents missing, unknown, expired, cross-user, replayed or cart-stale IDs, checks the current cart and requires the high-value flag. Genie independently enforces both approval turns and never sends mutations on a mere request to order.
+Example flow: search with `{"cuisine":"South Indian","max_price":300,"max_eta":30,"min_spice":4}`, get a menu using its restaurant ID, add a matching dish, preview, **show the user the total and wait for an explicit yes**, then pass the exact confirmation ID. For totals above ₹2,000, ask explicitly twice and set `high_value_confirmed:true` only after the second approval. Remote clients must faithfully obtain that approval; a bearer holder is trusted to pass the flag. Server-side validation prevents missing, unknown, expired, cross-user, replayed or cart-stale IDs, checks the current cart and requires the high-value flag. Genie independently enforces both approval turns and never places an order on a mere request to order.
 
 ## Rules and assumptions
 
@@ -316,3 +323,11 @@ The unmodified supplied dataset has no biryani in Pune or Delhi, no restaurant n
 The original strict 40-intent evaluation and all seed files are unchanged. A separate supplemental regression, `python tests/unavailable_intents.py`, exercises the six previously unfulfilled requests with simulated follow-up user choices. It checks no mutation before selection, city, profile diet and allergens, original quantity, budget, preview, explicit approval and the extra confirmation above ₹2,000. Five cases have an alternative within the original restrictions. For Hyderabad's ₹150 request, the test explicitly approves a new ₹184 budget for a savoury alternative before preview. All six supplemental recovery scenarios passed; these are **not six additional exact successes**. [Supplemental recovery results](unavailable-recovery-results.json).
 
 Latest local deterministic strict run after recovery hardening: **34/40 (85%) exact-intent task successes, zero measured constraint violations, 5.42 mean tool calls, 1806.3 ms mean latency, $0 model cost**. See [recovery-eval-results.json](recovery-eval-results.json). The extra calls arise from real read-only alternative searches. The six recovery scenarios and strict run were repeated after preserving offer constraints across typed alternatives. The earlier integration suites also passed during development of this update; the final recovery hardening was retested with the targeted suite and all 40 original intents. Live deployment and full browser checks are still pending.
+
+## Final menu and constraint hardening
+
+The same commerce validation now normalizes common allergy aliases (e.g. cashew to tree nut, prawn to shellfish, lactose to dairy); generic nut exclusions include peanut and tree nut. Unsupported nonempty allergen categories fail closed because the catalogue cannot verify them. The planner recognizes budget phrases such as “my budget is ₹300”, “I only have ₹300” and “no more than ₹300”; time-only limits are not parsed as budgets.
+
+Ask “Show menu of Sweet Corner 85” or “Show menu of restaurant R085” to see a read-only compatible menu and prices. The Explore cards include a View menu button, and the chat topic dropdown has a menu option. A requested full restaurant name or ID identifies the exact restaurant, including when a dish is also named. Menus display eligible dishes within the profile or explicit budget, and closed restaurants have no selectable dishes. Selecting a dish creates a normal preview, not an order. No change to the MCP contract or seed dataset.
+
+Test with `python tests/final_menu_safety.py` against a disposable local instance. The original evaluation and recovery tests were rerun unchanged. Final public browser verification is pending deployment restoration and the new commit.
